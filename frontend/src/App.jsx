@@ -16,16 +16,27 @@ function App() {
       .catch(err => console.error("Error fetching doc:", err));
   }, []);
 
+  const handleNew = async () => {
+    const res = await fetch('http://localhost:8080/api/docs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Untitled', content: '' })
+    });
+    const data = await res.json();
+    setDoc(data);
+    setContent(data.content);
+  };
+
   const handleSave = async () => {
     setSaving(true);
-    await fetch(`http://localhost:8080/api/docs/${doc.id}`, {
+    const res = await fetch(`http://localhost:8080/api/docs/${doc.id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...doc, content })
     });
+    const data = await res.json();
+    setDoc(data);
     setSaving(false);
-    alert('Saved!');
-    window.location.reload(); 
   };
 
   if (!doc) return <div style={{ padding: '20px', color: 'white', background: '#1e1e1e', height: '100vh' }}>Loading from database...</div>;
@@ -42,8 +53,14 @@ function App() {
           theme="vs-dark"
         />
       </div>
-      <button 
-        onClick={handleSave} 
+      <button
+        onClick={handleNew}
+        style={{ padding: '10px 20px', fontSize: '16px', cursor: 'pointer', marginRight: '10px', background: '#2d2d2d', color: 'white', border: '1px solid #555', borderRadius: '4px' }}
+      >
+        New Document
+      </button>
+      <button
+        onClick={handleSave}
         disabled={saving}
         style={{ padding: '10px 20px', fontSize: '16px', cursor: 'pointer', background: '#007acc', color: 'white', border: 'none', borderRadius: '4px' }}
       >

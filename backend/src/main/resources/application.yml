@@ -1,6 +1,6 @@
 spring:
   datasource:
-    url: jdbc:postgresql://localhost:5432/livedoc
+    url: jdbc:postgresql://localhost:5439/livedoc
     username: livedoc
     password: livedoc
   jpa:
