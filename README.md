@@ -1,4 +1,3 @@
-cat > README.md << 'EOF'
 # LiveDoc
 
 Real-time collaborative code editor with an AI pair programmer — Google Docs for code.
@@ -38,3 +37,24 @@ Phase 3: AI pair programmer. Phase 4: polish, access control, deployment.
 | PUT | /api/docs/{id} | Update content, version +1 |
 
 ## Project structure
+
+LivDoc/
+├── backend/ # Spring Boot API
+│ ├── src/main/java/com/livedoc/
+│ │ ├── LiveDocApplication.java
+│ │ ├── Document.java # JPA entity
+│ │ ├── DocumentRepository.java
+│ │ └── DocumentController.java
+│ └── src/main/resources/
+│ ├── application.yml
+│ └── db/migration/V1__init.sql
+├── frontend/ # React + Vite + Monaco
+│ └── src/App.jsx
+└── docker-compose.yml # PostgreSQL
+
+
+## Tests
+
+Backend controller tests (no database needed):
+
+`cd backend && mvn test`
