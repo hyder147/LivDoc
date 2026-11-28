@@ -2,7 +2,7 @@ spring:
   datasource:
     url: jdbc:postgresql://localhost:5439/livedoc
     username: livedoc
-    password: livedoc
+    password: ${DB_PASSWORD}
   jpa:
     hibernate:
       ddl-auto: none

@@ -1,16 +1,40 @@
-# React + Vite
+cat > README.md << 'EOF'
+# LiveDoc
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Real-time collaborative code editor with an AI pair programmer — Google Docs for code.
 
-Currently, two official plugins are available:
+Phase 1 (done): single-user editing — Spring Boot REST API, PostgreSQL + Flyway, React + Monaco editor.
+Phase 2 (next): live collaboration — rooms, presence, OT/CRDT sync, Redis pub/sub.
+Phase 3: AI pair programmer. Phase 4: polish, access control, deployment.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Tech stack
 
-## React Compiler
+- Backend: Java 21, Spring Boot 4.0.0, Spring Data JPA, Flyway, PostgreSQL 17
+- Frontend: React 19, Vite, Monaco Editor
+- Database: PostgreSQL (Docker)
+- Build: Maven, npm
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Prerequisites
 
-## Expanding the Oxlint configuration
+- JDK 21 (`java -version`)
+- Maven
+- Node.js 18+ and npm
+- Docker + Docker Compose (for the database)
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+## Run it
+
+1. Copy `.env.example` to `.env` and set `DB_PASSWORD`.
+2. `docker compose up -d` — starts PostgreSQL on port 5439.
+3. `cd backend && mvn spring-boot:run` — API on http://localhost:8080. Flyway runs the migration and seeds the welcome document on first start.
+4. `cd frontend && npm install && npm run dev` — app on http://localhost:5173.
+
+## API
+
+| Method | Endpoint | What it does |
+|--------|----------|--------------|
+| GET | /api/docs/welcome | First document (the seeded welcome doc) |
+| GET | /api/docs/{id} | One document by id |
+| POST | /api/docs | Create a document (201, version starts at 0) |
+| PUT | /api/docs/{id} | Update content, version +1 |
+
+## Project structure

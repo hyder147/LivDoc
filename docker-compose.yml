@@ -3,7 +3,7 @@ services:
     image: postgres:18-alpine
     environment:
       POSTGRES_USER: livedoc
-      POSTGRES_PASSWORD: livedoc
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
       POSTGRES_DB: livedoc
     ports:
       - "5439:5432"
