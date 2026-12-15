@@ -31,7 +31,10 @@ public class DocumentController {
                 .map(doc -> Map.<String, Object>of(
                         "id", doc.getId(),
                         "title", doc.getTitle() == null ? "Untitled" : doc.getTitle(),
-                        "version", doc.getVersion() == null ? 0 : doc.getVersion()))
+                        "version", doc.getVersion() == null ? 0 : doc.getVersion(),
+                        "language", doc.getLanguage() == null ? "java" : doc.getLanguage(),
+                        "projectId", doc.getProjectId() == null ? "" : doc.getProjectId().toString(),
+                        "filePath", doc.getFilePath() == null ? "" : doc.getFilePath()))
                 .toList();
     }
 
@@ -103,6 +106,11 @@ public class DocumentController {
         doc.setContent(newDoc.getContent() == null ? "" : newDoc.getContent());
         doc.setVersion(0L);
         doc.setOwnerId(UUID.fromString(userId));
+        doc.setProjectId(newDoc.getProjectId());
+        doc.setFilePath(newDoc.getFilePath());
+        if (newDoc.getLanguage() != null && !newDoc.getLanguage().isBlank()) {
+            doc.setLanguage(newDoc.getLanguage());
+        }
         return ResponseEntity.status(HttpStatus.CREATED).body(repository.save(doc));
     }
 

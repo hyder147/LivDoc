@@ -11,6 +11,10 @@ public class Document {
     private String language = "java";
     @Column(name = "owner_id")
     private UUID ownerId;
+    @Column(name = "project_id")
+    private UUID projectId;
+    @Column(name = "file_path")
+    private String filePath;
     @jakarta.persistence.Transient
     private String permission;
     public UUID getId() { return id; } public void setId(UUID id) { this.id = id; }
@@ -23,6 +27,12 @@ public class Document {
 
     public UUID getOwnerId() { return ownerId; }
     public void setOwnerId(UUID ownerId) { this.ownerId = ownerId; }
+
+    public UUID getProjectId() { return projectId; }
+    public void setProjectId(UUID projectId) { this.projectId = projectId; }
+
+    public String getFilePath() { return filePath; }
+    public void setFilePath(String filePath) { this.filePath = filePath; }
 
     public String getPermission() { return permission; }
     public void setPermission(String permission) { this.permission = permission; }

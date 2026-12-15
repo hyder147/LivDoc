@@ -1,7 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
-import Editor, { loader } from '@monaco-editor/react';
+import Editor, { loader, DiffEditor } from '@monaco-editor/react';
 import './App.css';
 import * as monaco from 'monaco-editor';
+import { Terminal } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import '@xterm/xterm/css/xterm.css';
 
 loader.config({ monaco });
 import * as Y from 'yjs';
@@ -34,6 +37,7 @@ function App() {
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState('');
   const [versions, setVersions] = useState([]);
+  const [diffVersion, setDiffVersion] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [wsStatus, setWsStatus] = useState('disconnected');
@@ -53,6 +57,19 @@ function App() {
   const [comments, setComments] = useState([]);
   const [commentInput, setCommentInput] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [projects, setProjects] = useState([]);
+  const [expandedProject, setExpandedProject] = useState(null);
+  const [showProjectForm, setShowProjectForm] = useState(false);
+  const [projectNameInput, setProjectNameInput] = useState('');
+  const [filePathInput, setFilePathInput] = useState('');
+  const [openTabs, setOpenTabs] = useState([]);
+  const [showTerminal, setShowTerminal] = useState(false);
+  const terminalDivRef = useRef(null);
+  const termInstanceRef = useRef(null);
+  const termWsRef = useRef(null);
+  const saveRef = useRef(null);
+  const runRef = useRef(null);
+  const maybeCompactRef = useRef(null);
   const decorationsRef = useRef(null);
   const ydocRef = useRef(null);
   const bindingRef = useRef(null);
@@ -77,6 +94,10 @@ function App() {
   };
 
   const openDocument = (id) => {
+    const known = docList.find(d => d.id === id);
+    setOpenTabs(prev => prev.some(t => t.id === id)
+      ? prev
+      : [...prev, { id, title: known?.title || 'Document', filePath: known?.filePath || '' }]);
     const shareQuery = shareRef.current?.docId === id ? '?share=' + shareRef.current.token : '';
     fetch('http://localhost:8080/api/docs/' + id + shareQuery, { headers: authHeaders() })
       .then(res => res.json())
@@ -158,6 +179,7 @@ function App() {
           setRemoteCursors(prev => ({ ...prev, [msg.name]: msg }));
         } else if (msg.type === 'sync-complete') {
           seedIfNeeded(msg.updates);
+          if (msg.updates > 300) maybeCompactRef.current && maybeCompactRef.current();
         }
         else setLastMessage(e.data);
       } catch {
@@ -360,6 +382,17 @@ function App() {
       }
     }
     setShowHistory(!showHistory);
+  };
+
+  const viewDiff = async (v) => {
+    try {
+      const res = await fetch(`http://localhost:8080/api/docs/${doc.id}/versions/${v.id}`, { headers: authHeaders() });
+      if (!res.ok) throw new Error('Could not load version');
+      const snap = await res.json();
+      setDiffVersion({ id: v.id, version: v.version, content: snap.content || '' });
+    } catch (err) {
+      showToast(err.message);
+    }
   };
 
   const restoreVersion = (versionId, versionNum) => {
@@ -572,15 +605,172 @@ function App() {
     loadComments();
   }, [doc?.id]);
 
+  useEffect(() => {
+    const onKey = (e) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (saveRef.current) saveRef.current();
+      } else if (mod && e.key === 'Enter') {
+        e.preventDefault();
+        if (runRef.current) runRef.current();
+      } else if (mod && e.key === '`') {
+        e.preventDefault();
+        setShowTerminal(prev => !prev);
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        const action = editorRef.current?.getAction('editor.action.formatDocument');
+        if (action) action.run();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const loadProjects = async () => {
+    try {
+      const res = await fetch('http://localhost:8080/api/projects', { headers: authHeaders() });
+      if (res.ok) setProjects(await res.json());
+    } catch {}
+  };
+
+  useEffect(() => { loadProjects(); }, [authToken]);
+
+  const createProject = async () => {
+    const name = projectNameInput.trim();
+    if (!name) return;
+    try {
+      const res = await fetch('http://localhost:8080/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ name })
+      });
+      if (!res.ok) throw new Error('Could not create project');
+      const project = await res.json();
+      setProjectNameInput('');
+      setShowProjectForm(false);
+      setExpandedProject(project.id);
+      loadProjects();
+      showToast('Project "' + name + '" created');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const deleteProject = (project) => {
+    setConfirmModal({
+      title: 'Delete project',
+      message: 'Delete "' + project.name + '" and all its files forever?',
+      confirmLabel: 'Delete',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          const res = await fetch('http://localhost:8080/api/projects/' + project.id, {
+            method: 'DELETE',
+            headers: authHeaders()
+          });
+          if (!res.ok) throw new Error('Delete failed');
+          loadProjects();
+          refreshList();
+          showToast('Project deleted');
+        } catch (err) {
+          showToast(err.message);
+        }
+      }
+    });
+  };
+
+  const languageForPath = (path) => {
+    const ext = (path.split('.').pop() || '').toLowerCase();
+    const map = { java: 'java', py: 'python', js: 'javascript', ts: 'typescript',
+      c: 'c', h: 'c', cpp: 'cpp', cs: 'csharp', go: 'go', rs: 'rust', php: 'php',
+      html: 'html', css: 'css', sql: 'sql', json: 'json', md: 'markdown', txt: 'plaintext' };
+    return map[ext] || 'plaintext';
+  };
+
+  const createFile = async (project) => {
+    const path = filePathInput.trim().replace(/^\/+/, '');
+    if (!path) return;
+    const title = path.split('/').pop();
+    try {
+      const res = await fetch('http://localhost:8080/api/docs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({
+          title, content: '', projectId: project.id, filePath: path,
+          language: languageForPath(path)
+        })
+      });
+      if (!res.ok) throw new Error('Could not create file');
+      const data = await res.json();
+      setFilePathInput('');
+      refreshList();
+      loadProjects();
+      openDocument(data.id);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const closeTab = (e, tabId) => {
+    e.stopPropagation();
+    setOpenTabs(prev => prev.filter(t => t.id !== tabId));
+  };
+
+  useEffect(() => {
+    if (!showTerminal || !terminalDivRef.current) return;
+    const term = new Terminal({
+      fontSize: 13,
+      fontFamily: "'JetBrains Mono', Consolas, monospace",
+      theme: { background: '#0d0f14', foreground: '#d7deeb', cursor: '#7c6cff' },
+      cursorBlink: true
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(terminalDivRef.current);
+    fit.fit();
+    termInstanceRef.current = term;
+
+    const token = localStorage.getItem('livedoc-token') || '';
+    const projectId = doc?.projectId || '';
+    const ws = new WebSocket(
+      'ws://localhost:8080/ws/terminal?token=' + encodeURIComponent(token) +
+      '&projectId=' + encodeURIComponent(projectId));
+    termWsRef.current = ws;
+    ws.onmessage = (e) => term.write(e.data);
+    ws.onclose = () => term.write('\r\n[Disconnected]\r\n');
+    term.onData((data) => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(data);
+    });
+    term.focus();
+
+    const onResize = () => fit.fit();
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      ws.close();
+      term.dispose();
+      termInstanceRef.current = null;
+      termWsRef.current = null;
+    };
+  }, [showTerminal]);
+
   const handleNew = async () => {
+    let maxNum = 0;
+    docList.forEach((d) => {
+      const m = /^Untitled(?: (\d+))?$/.exec((d.title || '').trim());
+      if (m) maxNum = Math.max(maxNum, m[1] ? parseInt(m[1], 10) : 1);
+    });
+    const title = 'Untitled ' + (maxNum + 1);
     const res = await fetch('http://localhost:8080/api/docs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ title: 'Untitled', content: '' })
+      body: JSON.stringify({ title, content: '' })
     });
     const data = await res.json();
     setDoc(data);
     setContent(data.content);
+    refreshList();
   };
 
   const handleSave = async () => {
@@ -644,14 +834,121 @@ function App() {
     </div>
   );
 
+  maybeCompactRef.current = () => {
+    const docId = new URLSearchParams(window.location.search).get('doc');
+    const token = localStorage.getItem('livedoc-token');
+    if (!docId || !token || !ydocRef.current) return;
+    if (window.__compactedDocs && window.__compactedDocs.has(docId)) return;
+    window.__compactedDocs = window.__compactedDocs || new Set();
+    window.__compactedDocs.add(docId);
+    setTimeout(async () => {
+      try {
+        const update = Y.encodeStateAsUpdate(ydocRef.current);
+        let binary = '';
+        const chunk = 8192;
+        for (let i = 0; i < update.length; i += chunk) {
+          binary += String.fromCharCode.apply(null, update.subarray(i, i + chunk));
+        }
+        const res = await fetch('http://localhost:8080/api/docs/' + docId + '/snapshot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+          body: JSON.stringify({ updateBase64: btoa(binary) })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          console.log('LiveDoc compaction:', data.before, 'updates ->', data.after);
+        }
+      } catch (err) {
+        console.log('Compaction skipped:', err.message);
+      }
+    }, 1500);
+  };
+  saveRef.current = handleSave;
+  runRef.current = runCode;
+
   return (
     <div className="app">
       <aside className={'sidebar' + (sidebarOpen ? ' open' : '')}>
         <div className="logo">Live<span>Doc</span></div>
         <button className="new-doc-btn" onClick={handleNew}>+ New Document</button>
+        <div className="doc-list projects-list">
+          <div className="doc-list-label">
+            Projects
+            <button className="mini-btn" onClick={() => setShowProjectForm(!showProjectForm)}>+ New</button>
+          </div>
+          {showProjectForm && (
+            <div className="inline-form">
+              <input
+                value={projectNameInput}
+                onChange={(e) => setProjectNameInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') createProject(); }}
+                placeholder="Project name..."
+                autoFocus
+              />
+              <button className="mini-btn primary" onClick={createProject}>Create</button>
+            </div>
+          )}
+          {projects.map(project => (
+            <div key={project.id} className="project-block">
+              <div
+                className={'project-row' + (expandedProject === project.id ? ' expanded' : '')}
+                onClick={() => setExpandedProject(expandedProject === project.id ? null : project.id)}
+              >
+                <span className="project-arrow">{expandedProject === project.id ? '▾' : '▸'}</span>
+                <span className="doc-title">{project.name}</span>
+                <span className="doc-ver">{project.fileCount} files</span>
+                <span
+                  className="doc-delete"
+                  title="Delete project"
+                  onClick={(e) => { e.stopPropagation(); deleteProject(project); }}
+                >✕</span>
+              </div>
+              {expandedProject === project.id && (
+                <div className="file-tree">
+                  {docList
+                    .filter(d => d.projectId === project.id)
+                    .sort((a, b) => (a.filePath || '').localeCompare(b.filePath || ''))
+                    .map(d => {
+                      const parts = (d.filePath || d.title).split('/');
+                      const folder = parts.slice(0, -1).join('/');
+                      const depth = parts.length - 1;
+                      return (
+                        <button
+                          key={d.id}
+                          onClick={() => openDocument(d.id)}
+                          className={'doc-item file-item' + (doc?.id === d.id ? ' active' : '')}
+                          style={{ paddingLeft: (12 + depth * 14) + 'px' }}
+                          title={d.filePath}
+                        >
+                          <span className="doc-title">
+                            {folder && <span className="file-folder">{folder}/</span>}
+                            {parts[parts.length - 1]}
+                          </span>
+                          <span
+                            className="doc-delete"
+                            title="Delete file"
+                            onClick={(e) => deleteDocument(e, d)}
+                          >✕</span>
+                        </button>
+                      );
+                    })}
+                  <div className="inline-form">
+                    <input
+                      value={filePathInput}
+                      onChange={(e) => setFilePathInput(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') createFile(project); }}
+                      placeholder="src/Main.java"
+                    />
+                    <button className="mini-btn primary" onClick={() => createFile(project)}>Add file</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
         <div className="doc-list">
           <div className="doc-list-label">Documents</div>
-          {docList.map(d => (
+          {docList.filter(d => !d.projectId).map(d => (
             <button
               key={d.id}
               onClick={() => openDocument(d.id)}
@@ -709,10 +1006,17 @@ function App() {
           </div>
           {permission === 'view' && <span className="version-badge">View only</span>}
           {permission === 'owner' && (
-            <button className="btn" onClick={() => { setShowShare(!showShare); setShareLink(''); }}>Share</button>
+            <button className={'btn' + (showShare ? ' active' : '')} onClick={() => { setShowShare(!showShare); setShareLink(''); }}>Share</button>
           )}
           <button
-            className="btn"
+            className={'btn' + (showTerminal ? ' active' : '')}
+            title="Toggle terminal (Ctrl+`)"
+            onClick={() => setShowTerminal(!showTerminal)}
+          >
+            Terminal
+          </button>
+          <button
+            className={'btn' + (autocompleteOn ? ' active' : '')}
             title="AI ghost-text autocomplete"
             onClick={() => {
               const next = !autocompleteOn;
@@ -762,10 +1066,29 @@ function App() {
             ) : versions.map(v => (
               <div key={v.id} className="history-row">
                 <span>v{v.version} — {v.title} ({v.language}, {v.chars} chars) · {v.createdAt}</span>
+                <button className="restore-btn" onClick={() => viewDiff(v)}>
+                  Diff
+                </button>
                 <button className="restore-btn" onClick={() => restoreVersion(v.id, v.version)}>
                   Restore
                 </button>
               </div>
+            ))}
+          </div>
+        )}
+
+        {openTabs.length > 0 && (
+          <div className="tabs-bar">
+            {openTabs.map(tab => (
+              <button
+                key={tab.id}
+                className={'tab-item' + (doc?.id === tab.id ? ' active' : '')}
+                onClick={() => openDocument(tab.id)}
+                title={tab.filePath || tab.title}
+              >
+                <span>{tab.title}</span>
+                <span className="tab-close" onClick={(e) => closeTab(e, tab.id)}>✕</span>
+              </button>
             ))}
           </div>
         )}
@@ -977,6 +1300,16 @@ function App() {
           </div>
         </div>
 
+      {showTerminal && (
+        <div className="terminal-drawer">
+          <div className="run-panel-header">
+            <span>Terminal — sandbox{doc?.projectId ? ' · project files copied in' : ''}</span>
+            <button className="logout-btn" onClick={() => setShowTerminal(false)}>Close</button>
+          </div>
+          <div className="terminal-body" ref={terminalDivRef}></div>
+        </div>
+      )}
+
       {runOutput && (
         <div className="run-panel">
           <div className="run-panel-header">
@@ -996,6 +1329,45 @@ function App() {
       )}
       </div>
 
+
+      {diffVersion && (
+        <div className="modal-overlay" onClick={() => setDiffVersion(null)}>
+          <div className="diff-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="diff-header">
+              <h3>Version {diffVersion.version} → Current</h3>
+              <span className="diff-legend">
+                <span className="diff-del">removed</span>
+                <span className="diff-add">added</span>
+              </span>
+            </div>
+            <div className="diff-body">
+              <DiffEditor
+                height="100%"
+                language={language}
+                original={diffVersion.content}
+                modified={content}
+                theme="vs-dark"
+                options={{
+                  readOnly: true,
+                  renderSideBySide: true,
+                  minimap: { enabled: false },
+                  fontSize: 13,
+                  scrollBeyondLastLine: false
+                }}
+              />
+            </div>
+            <div className="modal-actions">
+              <button className="btn" onClick={() => setDiffVersion(null)}>Close</button>
+              <button
+                className="btn primary"
+                onClick={() => { const v = diffVersion; setDiffVersion(null); restoreVersion(v.id, v.version); }}
+              >
+                Restore version {diffVersion.version}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {confirmModal && (
         <div className="modal-overlay" onClick={() => setConfirmModal(null)}>
