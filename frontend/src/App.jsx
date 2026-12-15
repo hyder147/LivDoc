@@ -5,6 +5,12 @@ import * as monaco from 'monaco-editor';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { jsPDF } from 'jspdf';
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+import Tesseract from 'tesseract.js';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 
 loader.config({ monaco });
 import * as Y from 'yjs';
@@ -67,6 +73,29 @@ function App() {
   const terminalDivRef = useRef(null);
   const termInstanceRef = useRef(null);
   const termWsRef = useRef(null);
+  const importInputRef = useRef(null);
+  const importFolderRef = useRef(null);
+  const [githubUrl, setGithubUrl] = useState('');
+  const [githubBusy, setGithubBusy] = useState(false);
+  const [showGithub, setShowGithub] = useState(false);
+  const [githubToken, setGithubToken] = useState('');
+  const [commitMessage, setCommitMessage] = useState('Update from LiveDoc');
+  const [pdfView, setPdfView] = useState('editor');
+  const pdfContainerRef = useRef(null);
+  const [pdfPageCount, setPdfPageCount] = useState(0);
+  const pdfDocRef = useRef(null);
+  const pdfCanvasRefs = useRef([]);
+  const [overlays, setOverlays] = useState([]);
+  const [overlayMode, setOverlayMode] = useState(false);
+  const [overlaySize, setOverlaySize] = useState(12);
+  const [imageUrl, setImageUrl] = useState('');
+  const [imageEditPrompt, setImageEditPrompt] = useState('');
+  const [imageBusy, setImageBusy] = useState(false);
+  const [brushSize, setBrushSize] = useState(18);
+  const imageRef = useRef(null);
+  const maskCanvasRef = useRef(null);
+  const drawingRef = useRef(false);
+  const maskHistoryRef = useRef([]);
   const saveRef = useRef(null);
   const runRef = useRef(null);
   const maybeCompactRef = useRef(null);
@@ -755,6 +784,569 @@ function App() {
     };
   }, [showTerminal]);
 
+  const extractPdfText = async (file) => {
+    const buffer = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+    const pages = [];
+    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+      const page = await pdf.getPage(pageNum);
+      const textContent = await page.getTextContent();
+      let text = '';
+      let lastY = null;
+      for (const item of textContent.items) {
+        const y = Math.round(item.transform[5]);
+        if (lastY !== null && Math.abs(y - lastY) > 2) text += '\n';
+        text += item.str + ' ';
+        lastY = y;
+      }
+      let pageText = text.trim();
+      if (pageText.length < 50) {
+        showToast('Page ' + pageNum + ' looks scanned — running OCR...');
+        try {
+          const viewport = page.getViewport({ scale: 3 });
+          const canvas = document.createElement('canvas');
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+          const result = await Tesseract.recognize(canvas, 'eng', {
+            tessedit_pageseg_mode: '6',
+            preserve_interword_spaces: '1'
+          });
+          const ocrText = (result.data.text || '').trim();
+          if (ocrText.length > pageText.length) pageText = ocrText;
+        } catch (err) {
+          console.log('OCR failed on page ' + pageNum, err.message);
+        }
+      }
+      pages.push('## Page ' + pageNum + '\n\n' + pageText);
+    }
+    return '# ' + file.name.replace(/\.pdf$/i, '') + '\n\n' + pages.join('\n\n---\n\n');
+  };
+
+  const exportPdf = () => {
+    const pdf = new jsPDF({ unit: 'pt', format: 'a4' });
+    const margin = 52;
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    const pageHeight = pdf.internal.pageSize.getHeight();
+    const maxWidth = pageWidth - margin * 2;
+    let y = margin;
+
+    const ensureSpace = (needed) => {
+      if (y + needed > pageHeight - margin) {
+        pdf.addPage();
+        y = margin;
+      }
+    };
+
+    const renderMarkdownLine = (rawLine) => {
+      const line = rawLine.replace(/\*\*(.+?)\*\*/g, '$1');
+      if (/^---+$/.test(line.trim())) {
+        ensureSpace(18);
+        pdf.setDrawColor(180);
+        pdf.line(margin, y, pageWidth - margin, y);
+        y += 18;
+        return;
+      }
+      const heading = /^(#{1,3})\s+(.*)$/.exec(line);
+      if (heading) {
+        const level = heading[1].length;
+        const size = level === 1 ? 19 : level === 2 ? 15 : 13;
+        ensureSpace(size + 16);
+        y += level === 1 ? 6 : 10;
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(size);
+        const wrapped = pdf.splitTextToSize(heading[2], maxWidth);
+        for (const part of wrapped) {
+          ensureSpace(size + 6);
+          pdf.text(part, margin, y);
+          y += size + 5;
+        }
+        y += 6;
+        return;
+      }
+      if (!line.trim()) {
+        y += 8;
+        return;
+      }
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(11.5);
+      const wrapped = pdf.splitTextToSize(line, maxWidth);
+      for (const part of wrapped) {
+        ensureSpace(17);
+        pdf.text(part, margin, y);
+        y += 16.5;
+      }
+    };
+
+    (content || '').split('\n').forEach(renderMarkdownLine);
+
+    const safeTitle = (title || 'document').replace(/[^a-zA-Z0-9-_ ]/g, '').trim() || 'document';
+    pdf.save(safeTitle + '.pdf');
+    showToast('PDF exported');
+  };
+
+  const importGithub = async () => {
+    if (!githubUrl.trim()) { showToast('Paste a GitHub repo URL'); return; }
+    setGithubBusy(true);
+    try {
+      const res = await fetch('http://localhost:8080/api/github/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ repoUrl: githubUrl.trim() })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('Import failed (' + res.status + ')'));
+      showToast('Imported ' + data.imported + ' files from ' + data.projectName);
+      setGithubUrl('');
+      setShowGithub(false);
+      await loadProjects();
+      await loadDocList();
+      setExpandedProject(data.projectId);
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      setGithubBusy(false);
+    }
+  };
+
+  const pushGithub = async () => {
+    const projectId = doc?.projectId;
+    if (!projectId) { showToast('Open a file from a GitHub-imported project first'); return; }
+    setGithubBusy(true);
+    try {
+      const res = await fetch('http://localhost:8080/api/github/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ projectId, message: commitMessage, token: githubToken || undefined })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('Push failed (' + res.status + ')'));
+      setGithubToken('');
+      showToast('Pushed ' + data.pushed + ' files. Commit ' + data.commit.slice(0, 7));
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      setGithubBusy(false);
+    }
+  };
+
+  const importFiles = async (fileList, isFolder) => {
+    const all = Array.from(fileList || []);
+    if (all.length === 0) return;
+    const skipDirs = ['node_modules/', '.git/', 'target/', 'dist/', 'build/', '.idea/', '__pycache__/'];
+    const textExts = ['java','py','js','ts','jsx','tsx','c','h','cpp','cs','go','rs','php','html','css','sql','json','md','txt','xml','yml','yaml','properties','gradle','sh','bat','csv','env','gitignore','dockerfile','pdf','text','log','ini','cfg','conf','toml','rst','tex','vue','svelte','scss','swift','kt','rb','lua','dart','ps1','png','jpg','jpeg','webp'];
+    const files = all.filter((f) => {
+      const path = f.webkitRelativePath || f.name;
+      if (skipDirs.some((d) => path.includes(d))) return false;
+      if (f.size > (/\.(pdf|png|jpe?g|webp)$/i.test(f.name) ? 20 * 1024 * 1024 : 1024 * 1024)) return false;
+      const ext = f.name.split('.').pop().toLowerCase();
+      return textExts.includes(ext) || !f.name.includes('.');
+    }).slice(0, 200);
+
+    if (files.length === 0) {
+      const first = all[0];
+      showToast('Nothing importable. First file: ' + (first ? first.name + ' (' + Math.round(first.size / 1024) + ' KB)' : 'none'));
+      return;
+    }
+
+    const firstPath = files[0].webkitRelativePath || '';
+    const projectName = isFolder && firstPath.includes('/')
+      ? firstPath.split('/')[0]
+      : 'Imported ' + new Date().toLocaleDateString();
+
+    try {
+      showToast('Importing ' + files.length + ' file(s)...');
+      const projRes = await fetch('http://localhost:8080/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ name: projectName })
+      });
+      if (!projRes.ok) throw new Error('Could not create import project');
+      const project = await projRes.json();
+
+      let imported = 0;
+      for (const file of files) {
+        let path = file.webkitRelativePath || file.name;
+        if (isFolder && path.includes('/')) path = path.split('/').slice(1).join('/');
+        if (!path) continue;
+        const isPdf = path.toLowerCase().endsWith('.pdf');
+        const isImage = /\.(png|jpe?g|webp)$/i.test(path);
+        const content = isPdf ? await extractPdfText(file) : isImage ? '# ' + file.name + '\n\nImage document — use the image editor above.' : await file.text();
+        const res = await fetch('http://localhost:8080/api/docs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify({
+            title: path.split('/').pop(),
+            content,
+            projectId: project.id,
+            filePath: path,
+            language: isPdf ? 'markdown' : languageForPath(path)
+          })
+        });
+        if (res.ok) {
+          imported++;
+          if (isPdf || isImage) {
+            const created = await res.clone().json().catch(() => null);
+            if (created?.id) {
+              const form = new FormData();
+              form.append('file', file);
+              await fetch('http://localhost:8080/api/docs/' + created.id + '/file', {
+                method: 'POST',
+                headers: authHeaders(),
+                body: form
+              }).catch(() => {});
+            }
+          }
+        }
+      }
+      setExpandedProject(project.id);
+      refreshList();
+      loadProjects();
+      showToast('Imported ' + imported + ' file(s) into "' + projectName + '"');
+    } catch (err) {
+      showToast('Import failed: ' + err.message);
+    }
+  };
+
+  const isPdfDoc = !!doc && ((doc.filePath || '').toLowerCase().endsWith('.pdf') ||
+    (doc.title || '').toLowerCase().endsWith('.pdf'));
+  const isImageDoc = !!doc && (/\.(png|jpe?g|webp)$/i.test(doc.filePath || '') ||
+    /\.(png|jpe?g|webp)$/i.test(doc.title || ''));
+
+  useEffect(() => {
+    if (!isImageDoc || !doc?.id) { setImageUrl(''); return; }
+    let url = '';
+    (async () => {
+      const res = await fetch('http://localhost:8080/api/docs/' + doc.id + '/file', {
+        headers: authHeaders()
+      });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      url = URL.createObjectURL(blob);
+      setImageUrl(url);
+    })();
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [doc?.id]);
+
+  const maskPoint = (e) => {
+    const canvas = maskCanvasRef.current;
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (e.clientX - rect.left) / rect.width * canvas.width,
+      y: (e.clientY - rect.top) / rect.height * canvas.height
+    };
+  };
+
+  const paintMask = (e) => {
+    if (!drawingRef.current) return;
+    const canvas = maskCanvasRef.current;
+    const ctx = canvas.getContext('2d');
+    const point = maskPoint(e);
+    const scale = canvas.width / canvas.getBoundingClientRect().width;
+    ctx.fillStyle = 'rgb(124,108,255)';
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, brushSize * scale / 2, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  const snapshotMask = () => {
+    const canvas = maskCanvasRef.current;
+    if (!canvas) return;
+    const copy = document.createElement('canvas');
+    copy.width = canvas.width;
+    copy.height = canvas.height;
+    copy.getContext('2d').drawImage(canvas, 0, 0);
+    maskHistoryRef.current.push(copy);
+    if (maskHistoryRef.current.length > 30) maskHistoryRef.current.shift();
+  };
+
+  const undoMask = () => {
+    const canvas = maskCanvasRef.current;
+    const previous = maskHistoryRef.current.pop();
+    if (!canvas || !previous) return;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(previous, 0, 0);
+  };
+
+  const clearMask = () => {
+    const canvas = maskCanvasRef.current;
+    if (canvas) canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+  };
+
+  const applyImageEdit = async () => {
+    const img = imageRef.current;
+    const mask = maskCanvasRef.current;
+    if (!img || !mask) return;
+    if (!imageEditPrompt.trim()) { showToast('Type what the brushed area should become'); return; }
+    const mctx = mask.getContext('2d');
+    const maskData = mctx.getImageData(0, 0, mask.width, mask.height).data;
+    let minX = mask.width, minY = mask.height, maxX = 0, maxY = 0, found = false;
+    for (let y = 0; y < mask.height; y += 2) {
+      for (let x = 0; x < mask.width; x += 2) {
+        if (maskData[(y * mask.width + x) * 4 + 3] > 0) {
+          found = true;
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (!found) { showToast('Brush over the part you want to change first'); return; }
+    const pad = 60;
+    minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
+    maxX = Math.min(mask.width, maxX + pad); maxY = Math.min(mask.height, maxY + pad);
+    const cropW = maxX - minX;
+    const cropH = maxY - minY;
+
+    const cropCanvas = document.createElement('canvas');
+    const scaleDown = Math.min(1, 500 / Math.max(cropW, cropH));
+    cropCanvas.width = Math.round(cropW * scaleDown);
+    cropCanvas.height = Math.round(cropH * scaleDown);
+    cropCanvas.getContext('2d').drawImage(img, minX, minY, cropW, cropH, 0, 0, cropCanvas.width, cropCanvas.height);
+    const cropBase64 = cropCanvas.toDataURL('image/png').split(',')[1];
+
+    setImageBusy(true);
+    try {
+      const res = await fetch('http://localhost:8080/api/image/edit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({
+          imageBase64: cropBase64,
+          mimeType: 'image/png',
+          prompt: 'Edit this photo of handwritten notebook notes. Instruction: ' + imageEditPrompt.trim()
+            + '. Apply the change ONLY to the brushed/highlighted area. Write in the exact same handwriting style, same blue ink, same size and slant as surrounding text. Keep paper lines, lighting, shadows and photo grain identical. Do not add, remove or rewrite any other text. Result must look like the original unedited photo.',
+          width: Math.min(1024, Math.max(256, Math.round(cropW / 16) * 16)),
+          height: Math.min(1024, Math.max(256, Math.round(cropH / 16) * 16))
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('Edit failed (' + res.status + ')'));
+
+      const editedImg = new Image();
+      await new Promise((resolve, reject) => {
+        editedImg.onload = resolve;
+        editedImg.onerror = reject;
+        editedImg.src = 'data:' + (data.mimeType || 'image/png') + ';base64,' + data.imageBase64;
+      });
+
+      const out = document.createElement('canvas');
+      out.width = img.naturalWidth;
+      out.height = img.naturalHeight;
+      const octx = out.getContext('2d');
+      octx.drawImage(img, 0, 0);
+
+      // Color-match edited patch to original paper tones
+      const colorMatchPatch = (editedCanvas, originalImg, sx, sy, sw, sh) => {
+        const ref = document.createElement('canvas');
+        ref.width = sw; ref.height = sh;
+        ref.getContext('2d').drawImage(originalImg, sx, sy, sw, sh, 0, 0, sw, sh);
+        const stats = (canvas) => {
+          const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+          const mean = [0, 0, 0]; const sq = [0, 0, 0]; let n = 0;
+          const border = Math.max(4, Math.round(Math.min(canvas.width, canvas.height) * 0.08));
+          for (let y = 0; y < canvas.height; y++) {
+            for (let x = 0; x < canvas.width; x++) {
+              if (x > border && x < canvas.width - border && y > border && y < canvas.height - border) continue;
+              const i = (y * canvas.width + x) * 4;
+              for (let c = 0; c < 3; c++) { mean[c] += data[i + c]; sq[c] += data[i + c] * data[i + c]; }
+              n++;
+            }
+          }
+          return mean.map((m, c) => {
+            const mu = m / n;
+            return { mean: mu, std: Math.sqrt(Math.max(1, sq[c] / n - mu * mu)) };
+          });
+        };
+        const refStats = stats(ref);
+        const editStats = stats(editedCanvas);
+        const ectx = editedCanvas.getContext('2d');
+        const imgData = ectx.getImageData(0, 0, editedCanvas.width, editedCanvas.height);
+        const data = imgData.data;
+        for (let i = 0; i < data.length; i += 4) {
+          for (let c = 0; c < 3; c++) {
+            const ratio = refStats[c].std / editStats[c].std;
+            const clamped = Math.max(0.7, Math.min(1.4, ratio));
+            data[i + c] = Math.max(0, Math.min(255,
+              (data[i + c] - editStats[c].mean) * clamped + refStats[c].mean));
+          }
+        }
+        ectx.putImageData(imgData, 0, 0);
+      };
+
+      const patch = document.createElement('canvas');
+      patch.width = cropW;
+      patch.height = cropH;
+      const pctx = patch.getContext('2d');
+      pctx.drawImage(editedImg, 0, 0, cropW, cropH);
+      colorMatchPatch(patch, img, minX, minY, cropW, cropH);
+      pctx.globalCompositeOperation = 'destination-in';
+      pctx.filter = 'blur(10px)';
+      pctx.drawImage(mask, minX, minY, cropW, cropH, 0, 0, cropW, cropH);
+      pctx.filter = 'none';
+      octx.drawImage(patch, minX, minY);
+
+      const blob = await new Promise((resolve) => out.toBlob(resolve, 'image/png'));
+      const form = new FormData();
+      form.append('file', blob, (title || 'image') + '.png');
+      await fetch('http://localhost:8080/api/docs/' + doc.id + '/file', {
+        method: 'POST', headers: authHeaders(), body: form
+      });
+      setImageUrl(URL.createObjectURL(blob));
+      clearMask();
+      showToast('Image edited and saved');
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      setImageBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isImageDoc) return;
+    const handler = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        undoMask();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [isImageDoc]);
+
+  const downloadImage = () => {
+    if (!imageUrl) return;
+    const a = document.createElement('a');
+    a.href = imageUrl;
+    a.download = (title || 'image').replace(/\.(png|jpe?g|webp)$/i, '') + '-edited.png';
+    a.click();
+  };
+
+  useEffect(() => {
+    if (isPdfDoc) setPdfView('split');
+    else setPdfView('editor');
+  }, [doc?.id]);
+
+  useEffect(() => {
+    if (!isPdfDoc || pdfView === 'editor' || !doc?.id) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('http://localhost:8080/api/docs/' + doc.id + '/file', {
+          headers: authHeaders()
+        });
+        if (!res.ok) {
+          setPdfPageCount(0);
+          pdfDocRef.current = null;
+          return;
+        }
+        const buffer = await res.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+        if (cancelled) return;
+        pdfDocRef.current = pdf;
+        setPdfPageCount(pdf.numPages);
+      } catch (err) {
+        console.log('PDF load failed', err.message);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [doc?.id, pdfView]);
+
+  useEffect(() => {
+    if (!pdfDocRef.current || pdfPageCount === 0) return;
+    let cancelled = false;
+    (async () => {
+      for (let pageNum = 1; pageNum <= pdfPageCount; pageNum++) {
+        const canvas = pdfCanvasRefs.current[pageNum - 1];
+        if (!canvas) continue;
+        const page = await pdfDocRef.current.getPage(pageNum);
+        const viewport = page.getViewport({ scale: 1.6 });
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+        if (cancelled) return;
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [pdfPageCount, pdfView]);
+
+  useEffect(() => {
+    if (!doc?.id) return;
+    try {
+      const saved = localStorage.getItem('livedoc-overlays-' + doc.id);
+      setOverlays(saved ? JSON.parse(saved) : []);
+    } catch {
+      setOverlays([]);
+    }
+  }, [doc?.id]);
+
+  useEffect(() => {
+    if (doc?.id) {
+      localStorage.setItem('livedoc-overlays-' + doc.id, JSON.stringify(overlays));
+    }
+  }, [overlays]);
+
+  const addOverlay = (e, pageIndex) => {
+    if (!overlayMode) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / rect.width;
+    const y = (e.clientY - rect.top) / rect.height;
+    setOverlays(prev => [...prev, {
+      id: Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+      page: pageIndex, x, y, text: '', size: overlaySize
+    }]);
+  };
+
+  const updateOverlay = (id, text) => {
+    setOverlays(prev => prev.map(o => o.id === id ? { ...o, text } : o));
+  };
+
+  const deleteOverlay = (id) => {
+    setOverlays(prev => prev.filter(o => o.id !== id));
+  };
+
+  const exportStampedPdf = async () => {
+    try {
+      const res = await fetch('http://localhost:8080/api/docs/' + doc.id + '/file', {
+        headers: authHeaders()
+      });
+      if (!res.ok) throw new Error('Original PDF not stored. Re-import it first.');
+      const buffer = await res.arrayBuffer();
+      const pdfDoc = await PDFDocument.load(buffer);
+      const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+      const pages = pdfDoc.getPages();
+      for (const overlay of overlays) {
+        if (!overlay.text.trim()) continue;
+        const page = pages[overlay.page];
+        if (!page) continue;
+        const { width, height } = page.getSize();
+        const x = overlay.x * width;
+        const y = height - overlay.y * height - overlay.size;
+        page.drawRectangle({
+          x: x - 2, y: y - 2,
+          width: font.widthOfTextAtSize(overlay.text, overlay.size) + 4,
+          height: overlay.size + 5,
+          color: rgb(1, 1, 1)
+        });
+        page.drawText(overlay.text, {
+          x, y, size: overlay.size, font, color: rgb(0, 0, 0)
+        });
+      }
+      const bytes = await pdfDoc.save();
+      const blob = new Blob([bytes], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = (title || 'document').replace(/\.pdf$/i, '') + '-edited.pdf';
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Edited PDF exported — original format preserved');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
   const handleNew = async () => {
     let maxNum = 0;
     docList.forEach((d) => {
@@ -795,28 +1387,59 @@ function App() {
   };
 
   if (!authToken && !new URLSearchParams(window.location.search).get('share')) return (
-    <div style={{ padding: '40px', color: 'white', background: '#1e1e1e', height: '100vh', fontFamily: 'sans-serif', textAlign: 'center' }}>
-      <h1>LiveDoc</h1>
-      <p style={{ color: '#aaa' }}>{authMode === 'login' ? 'Welcome back' : 'Create your account'}</p>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxWidth: '320px', margin: '20px auto' }}>
-        {authMode === 'register' && (
-          <input value={authName} onChange={(e) => setAuthName(e.target.value)} placeholder="Your name"
-            style={{ padding: '10px', background: '#2a2a2a', color: 'white', border: '1px solid #555', borderRadius: '4px' }} />
-        )}
-        <input value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} placeholder="Email" type="email"
-          style={{ padding: '10px', background: '#2a2a2a', color: 'white', border: '1px solid #555', borderRadius: '4px' }} />
-        <input value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} placeholder="Password (6+ characters)" type="password"
-          onKeyDown={(e) => { if (e.key === 'Enter') doAuth(); }}
-          style={{ padding: '10px', background: '#2a2a2a', color: 'white', border: '1px solid #555', borderRadius: '4px' }} />
-        <button onClick={doAuth}
-          style={{ padding: '10px', background: '#007acc', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '15px' }}>
-          {authMode === 'login' ? 'Log in' : 'Register'}
-        </button>
-        {authError && <p style={{ color: '#ef5350', margin: 0 }}>{authError}</p>}
-        <button onClick={() => setAuthMode(authMode === 'login' ? 'register' : 'login')}
-          style={{ background: 'none', border: 'none', color: '#64b5f6', cursor: 'pointer' }}>
-          {authMode === 'login' ? 'No account? Register' : 'Already have an account? Log in'}
-        </button>
+    <div className="auth-page">
+      <div className="auth-glow"></div>
+      <div className="auth-card">
+        <div className="auth-logo">
+          <span className="auth-logo-mark">&lt;/&gt;</span>
+          <span className="logo">Live<span>Doc</span></span>
+        </div>
+        <p className="auth-tagline">Code together, in real time — with an AI pair programmer.</p>
+
+        <div className="auth-tabs">
+          <button
+            className={'auth-tab' + (authMode === 'login' ? ' active' : '')}
+            onClick={() => setAuthMode('login')}
+          >Log in</button>
+          <button
+            className={'auth-tab' + (authMode === 'register' ? ' active' : '')}
+            onClick={() => setAuthMode('register')}
+          >Register</button>
+        </div>
+
+        <div className="auth-form">
+          {authMode === 'register' && (
+            <label className="auth-field">
+              <span>Name</span>
+              <input value={authName} onChange={(e) => setAuthName(e.target.value)} placeholder="Your name" />
+            </label>
+          )}
+          <label className="auth-field">
+            <span>Email</span>
+            <input value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} placeholder="you@example.com" type="email" />
+          </label>
+          <label className="auth-field">
+            <span>Password</span>
+            <input
+              value={authPassword}
+              onChange={(e) => setAuthPassword(e.target.value)}
+              placeholder={authMode === 'register' ? '6+ characters' : 'Your password'}
+              type="password"
+              onKeyDown={(e) => { if (e.key === 'Enter') doAuth(); }}
+            />
+          </label>
+          {authError && <p className="auth-error">{authError}</p>}
+          <button className="auth-submit" onClick={doAuth}>
+            {authMode === 'login' ? 'Log in to LiveDoc' : 'Create account'}
+          </button>
+        </div>
+
+        <div className="auth-features">
+          <span>Live cursors</span>
+          <span>AI autocomplete</span>
+          <span>Sandbox runner</span>
+          <span>Share links</span>
+        </div>
       </div>
     </div>
   );
@@ -871,6 +1494,58 @@ function App() {
       <aside className={'sidebar' + (sidebarOpen ? ' open' : '')}>
         <div className="logo">Live<span>Doc</span></div>
         <button className="new-doc-btn" onClick={handleNew}>+ New Document</button>
+        <div className="import-row">
+          <button className="mini-btn" onClick={() => importInputRef.current && importInputRef.current.click()}>
+            Import files
+          </button>
+          <button className="mini-btn" onClick={() => importFolderRef.current && importFolderRef.current.click()}>
+            Import folder
+          </button>
+          <button className="mini-btn" onClick={() => setShowGithub(!showGithub)}>
+            GitHub
+          </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            multiple
+            style={{ display: 'none' }}
+            onChange={(e) => { importFiles(e.target.files, false); e.target.value = ''; }}
+          />
+          <input
+            ref={importFolderRef}
+            type="file"
+            webkitdirectory=""
+            style={{ display: 'none' }}
+            onChange={(e) => { importFiles(e.target.files, true); e.target.value = ''; }}
+          />
+        </div>
+        {showGithub && (
+          <div className="github-import">
+            <input
+              value={githubUrl}
+              onChange={(e) => setGithubUrl(e.target.value)}
+              placeholder="https://github.com/owner/repo"
+              onKeyDown={(e) => { if (e.key === 'Enter') importGithub(); }}
+            />
+            <button className="mini-btn primary" onClick={importGithub} disabled={githubBusy}>
+              {githubBusy ? 'Importing...' : 'Import repo'}
+            </button>
+            <input
+              type="password"
+              value={githubToken}
+              onChange={(e) => setGithubToken(e.target.value)}
+              placeholder="GitHub token (for push, saved server-side)"
+            />
+            <input
+              value={commitMessage}
+              onChange={(e) => setCommitMessage(e.target.value)}
+              placeholder="Commit message"
+            />
+            <button className="mini-btn" onClick={pushGithub} disabled={githubBusy}>
+              {githubBusy ? 'Working...' : 'Commit + push current project'}
+            </button>
+          </div>
+        )}
         <div className="doc-list projects-list">
           <div className="doc-list-label">
             Projects
@@ -1035,6 +1710,7 @@ function App() {
             {runBusy ? 'Running...' : '\u25b6 Run'}
           </button>
           <button className="btn" onClick={downloadDocument}>Download</button>
+          <button className="btn" onClick={exportPdf} title="Export current document as PDF">Export PDF</button>
           <button className="btn" onClick={toggleHistory}>
             {showHistory ? 'Hide history' : 'History'}
           </button>
@@ -1074,6 +1750,27 @@ function App() {
                 </button>
               </div>
             ))}
+            <span className="pdf-view-label" style={{ marginLeft: '14px' }}>Overlay:</span>
+            <button
+              className={'mini-btn' + (overlayMode ? ' primary' : '')}
+              onClick={() => setOverlayMode(!overlayMode)}
+              title="Click on the PDF page to place text"
+            >
+              {overlayMode ? 'Click page to add text' : 'Add text on PDF'}
+            </button>
+            <select
+              className="overlay-size"
+              value={overlaySize}
+              onChange={(e) => setOverlaySize(parseInt(e.target.value, 10))}
+              title="Text size"
+            >
+              {[9, 10, 11, 12, 14, 16, 20, 24].map(size => (
+                <option key={size} value={size}>{size}pt</option>
+              ))}
+            </select>
+            <button className="mini-btn primary" onClick={exportStampedPdf}>
+              Export edited PDF ({overlays.filter(o => o.text.trim()).length})
+            </button>
           </div>
         )}
 
@@ -1093,9 +1790,46 @@ function App() {
           </div>
         )}
 
+        {isPdfDoc && (
+          <div className="pdf-view-bar">
+            <span className="pdf-view-label">View:</span>
+            {['editor', 'split', 'pdf'].map(mode => (
+              <button
+                key={mode}
+                className={'mini-btn' + (pdfView === mode ? ' primary' : '')}
+                onClick={() => setPdfView(mode)}
+              >
+                {mode === 'editor' ? 'Editable text' : mode === 'split' ? 'Split' : 'Original PDF'}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {isImageDoc && (
+          <div className="pdf-view-bar image-edit-bar">
+            <span className="pdf-view-label">Brush the part to change, then describe it:</span>
+            <input
+              className="image-prompt"
+              value={imageEditPrompt}
+              onChange={(e) => setImageEditPrompt(e.target.value)}
+              placeholder='e.g. Replace the heading text with "Data Link Layer"'
+            />
+            <label className="pdf-view-label">Brush
+              <input type="range" min="8" max="80" value={brushSize}
+                onChange={(e) => setBrushSize(parseInt(e.target.value, 10))} />
+            </label>
+            <button className="mini-btn" onClick={undoMask}>Undo stroke</button>
+            <button className="mini-btn" onClick={clearMask}>Clear brush</button>
+            <button className="mini-btn primary" onClick={applyImageEdit} disabled={imageBusy}>
+              {imageBusy ? 'Editing...' : 'Apply AI edit'}
+            </button>
+            <button className="mini-btn" onClick={downloadImage}>Download image</button>
+          </div>
+        )}
+
         <div className="workspace">
-          <div className="editor-wrap">
-            <div className="editor-frame">
+          <div className={'editor-wrap' + (isPdfDoc && pdfView !== 'editor' ? ' split' : '')}>
+            <div className="editor-frame" style={{ display: (isPdfDoc && pdfView === 'pdf') || isImageDoc ? 'none' : 'block' }}>
               <Editor
                 height="100%"
                 language={language}
@@ -1175,6 +1909,75 @@ function App() {
                 }}
               />
             </div>
+            {isImageDoc && imageUrl && (
+              <div className="image-pane">
+                <div className="image-stage">
+                  <img
+                    ref={imageRef}
+                    src={imageUrl}
+                    alt={title}
+                    className="image-doc"
+                    onLoad={(e) => {
+                      const canvas = maskCanvasRef.current;
+                      if (canvas) {
+                        canvas.width = e.target.naturalWidth;
+                        canvas.height = e.target.naturalHeight;
+                      }
+                    }}
+                  />
+                  <canvas
+                    ref={maskCanvasRef}
+                    className="mask-canvas"
+                    onMouseDown={(e) => { snapshotMask(); drawingRef.current = true; paintMask(e); }}
+                    onMouseMove={paintMask}
+                    onMouseUp={() => { drawingRef.current = false; }}
+                    onMouseLeave={() => { drawingRef.current = false; }}
+                  ></canvas>
+                </div>
+              </div>
+            )}
+            {isPdfDoc && pdfView !== 'editor' && (
+              <div className="pdf-pane">
+                {pdfPageCount === 0 && (
+                  <div className="pdf-missing">
+                    Original PDF not stored for this document. Re-import it to enable the PDF view.
+                  </div>
+                )}
+                {Array.from({ length: pdfPageCount }, (_, i) => (
+                  <div
+                    key={i}
+                    className={'pdf-page-wrap' + (overlayMode ? ' placing' : '')}
+                    onClick={(e) => addOverlay(e, i)}
+                  >
+                    <canvas
+                      ref={(el) => { pdfCanvasRefs.current[i] = el; }}
+                      className="pdf-page"
+                    ></canvas>
+                    {overlays.filter(o => o.page === i).map(o => (
+                      <span
+                        key={o.id}
+                        className="overlay-box"
+                        style={{ left: (o.x * 100) + '%', top: (o.y * 100) + '%' }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          value={o.text}
+                          autoFocus={!o.text}
+                          placeholder="type here"
+                          style={{ fontSize: (o.size * 1.15) + 'px' }}
+                          onChange={(e) => updateOverlay(o.id, e.target.value)}
+                        />
+                        <button
+                          className="overlay-delete"
+                          title="Remove"
+                          onClick={() => deleteOverlay(o.id)}
+                        >✕</button>
+                      </span>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="side-panel">

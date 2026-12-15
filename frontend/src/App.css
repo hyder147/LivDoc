@@ -176,3 +176,56 @@
 .terminal-drawer { flex-shrink: 0; border-top: 1px solid #232836; background: #0d0f14; padding: 12px 20px 14px; }
 .terminal-body { height: 240px; }
 .terminal-body .xterm { height: 100%; }
+
+.auth-page { position: relative; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #0f1115; padding: 24px; overflow: hidden; }
+.auth-glow { position: absolute; width: 720px; height: 720px; border-radius: 50%; background: radial-gradient(circle, rgba(124,108,255,.28) 0%, rgba(124,108,255,0) 65%); top: -260px; left: 50%; transform: translateX(-50%); pointer-events: none; }
+.auth-card { position: relative; width: 400px; max-width: 100%; background: #14171f; border: 1px solid #232836; border-radius: 20px; padding: 36px 34px 28px; box-shadow: 0 30px 80px rgba(0,0,0,.55); }
+.auth-logo { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 10px; }
+.auth-logo-mark { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 12px; background: #7c6cff; color: #fff; font-weight: 800; font-size: 17px; font-family: 'JetBrains Mono', Consolas, monospace; }
+.auth-logo .logo { font-size: 30px; }
+.auth-tagline { text-align: center; color: #9aa3b8; font-size: 14px; line-height: 1.55; margin-bottom: 26px; }
+.auth-tabs { display: flex; background: #0d0f14; border: 1px solid #232836; border-radius: 12px; padding: 4px; margin-bottom: 22px; }
+.auth-tab { flex: 1; background: transparent; border: none; color: #9aa3b8; padding: 10px; border-radius: 9px; font-size: 14px; font-weight: 650; cursor: pointer; transition: all .15s ease; }
+.auth-tab.active { background: #7c6cff; color: #fff; }
+.auth-form { display: flex; flex-direction: column; gap: 16px; }
+.auth-field { display: flex; flex-direction: column; gap: 7px; }
+.auth-field span { font-size: 12.5px; font-weight: 650; color: #c9d1e0; letter-spacing: .02em; }
+.auth-field input { background: #0d0f14; border: 1px solid #2c3242; border-radius: 11px; padding: 12px 14px; color: #e6e9f0; font-size: 14.5px; outline: none; transition: border-color .15s ease, box-shadow .15s ease; }
+.auth-field input:focus { border-color: #7c6cff; box-shadow: 0 0 0 3px rgba(124,108,255,.18); }
+.auth-field input::placeholder { color: #565f73; }
+.auth-error { color: #f87171; font-size: 13px; margin: 0; background: rgba(248,113,113,.08); border: 1px solid rgba(248,113,113,.25); border-radius: 9px; padding: 9px 12px; }
+.auth-submit { background: #7c6cff; border: none; color: #fff; padding: 13px; border-radius: 11px; font-size: 15px; font-weight: 700; cursor: pointer; transition: background .15s ease, transform .1s ease; margin-top: 2px; }
+.auth-submit:hover { background: #6a5af0; }
+.auth-submit:active { transform: translateY(1px); }
+.auth-features { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 26px; }
+.auth-features span { font-size: 11.5px; font-weight: 600; color: #8b94a9; border: 1px solid #232836; border-radius: 999px; padding: 5px 11px; background: #0d0f14; }
+
+.import-row { display: flex; gap: 8px; padding: 0 4px 4px; }
+.import-row .mini-btn { flex: 1; padding: 8px; font-size: 12.5px; }
+
+.pdf-view-bar { display: flex; align-items: center; gap: 8px; padding: 10px 16px 0; }
+.pdf-view-label { font-size: 12.5px; font-weight: 650; color: #9aa3b8; }
+.editor-wrap.split { display: flex; gap: 14px; }
+.editor-wrap.split .editor-frame { flex: 1; min-width: 0; }
+.pdf-pane { flex: 1; min-width: 0; overflow-y: auto; background: #262a35; border: 1px solid #232836; border-radius: 14px; padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.pdf-page { max-width: 100%; height: auto; background: #fff; border-radius: 4px; box-shadow: 0 8px 28px rgba(0,0,0,.45); }
+.pdf-missing { color: #9aa3b8; font-size: 13.5px; text-align: center; padding: 40px 20px; line-height: 1.6; }
+
+.pdf-page-wrap { position: relative; max-width: 100%; line-height: 0; }
+.pdf-page-wrap.placing { cursor: crosshair; }
+.overlay-box { position: absolute; display: inline-flex; align-items: center; gap: 2px; transform: translateY(-2px); }
+.overlay-box input { background: rgba(255,255,255,.92); border: 1px dashed #7c6cff; border-radius: 3px; color: #111; padding: 1px 4px; outline: none; min-width: 70px; font-family: Helvetica, Arial, sans-serif; }
+.overlay-delete { background: #b91c1c; color: #fff; border: none; border-radius: 50%; width: 16px; height: 16px; font-size: 9px; cursor: pointer; line-height: 1; flex-shrink: 0; }
+.overlay-size { background: #0d0f14; border: 1px solid #2c3242; color: #c9d1e0; border-radius: 7px; padding: 4px 6px; font-size: 12px; }
+
+.image-edit-bar { flex-wrap: wrap; }
+.image-prompt { flex: 1; min-width: 240px; background: #0d0f14; border: 1px solid #2c3242; border-radius: 8px; color: #e6eaf2; padding: 7px 10px; font-size: 13px; outline: none; }
+.image-prompt:focus { border-color: #7c6cff; }
+.image-pane { flex: 1; min-width: 0; overflow: auto; background: #262a35; border: 1px solid #232836; border-radius: 14px; padding: 16px; display: flex; justify-content: center; align-items: flex-start; }
+.image-stage { position: relative; max-width: 100%; line-height: 0; }
+.image-doc { max-width: 100%; height: auto; border-radius: 6px; box-shadow: 0 8px 28px rgba(0,0,0,.45); }
+.mask-canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; opacity: 0.55; }
+
+.github-import { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; }
+.github-import input { background: #0d0f14; border: 1px solid #2c3242; border-radius: 8px; color: #e6eaf2; padding: 8px 10px; font-size: 12.5px; outline: none; }
+.github-import input:focus { border-color: #7c6cff; }
