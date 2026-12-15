@@ -22,9 +22,11 @@ import java.util.concurrent.ConcurrentHashMap;
 public class LiveDocWebSocketHandler extends TextWebSocketHandler {
 
     private final JdbcTemplate jdbc;
+    private final JwtService jwtService;
 
-    public LiveDocWebSocketHandler(JdbcTemplate jdbc) {
+    public LiveDocWebSocketHandler(JdbcTemplate jdbc, JwtService jwtService) {
         this.jdbc = jdbc;
+        this.jwtService = jwtService;
     }
 
     private final ObjectMapper mapper = new ObjectMapper();
@@ -34,6 +36,7 @@ public class LiveDocWebSocketHandler extends TextWebSocketHandler {
     private final Map<String, String> sessionRoom = new ConcurrentHashMap<>();
     // person -> their name and color
     private final Map<String, String[]> sessionInfo = new ConcurrentHashMap<>();
+    private final Map<String, String> sessionPermission = new ConcurrentHashMap<>();
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
@@ -51,8 +54,22 @@ public class LiveDocWebSocketHandler extends TextWebSocketHandler {
             String room = node.path("room").asText();
             String name = node.path("name").asText("Guest");
             String color = node.path("color").asText("#888888");
+            String share = node.path("share").asText("");
+            String token = node.path("token").asText("");
+            String permission = resolveWsPermission(room, share, token);
+            if (permission == null) {
+                session.sendMessage(new TextMessage(
+                        "{\"type\":\"error\",\"message\":\"No access to this document\"}"));
+                System.out.println(name + " denied access to room " + room);
+                return;
+            }
+            sessionPermission.put(session.getId(), permission);
             sessionInfo.put(session.getId(), new String[]{name, color});
             leaveRoom(session);
+            String previousRoom = sessionRoom.get(session.getId());
+            if (previousRoom != null && !previousRoom.equals(room)) {
+                leaveRoom(session);
+            }
             rooms.computeIfAbsent(room, r -> ConcurrentHashMap.newKeySet()).add(session);
             sessionRoom.put(session.getId(), room);
             System.out.println(name + " joined room " + room);
@@ -60,6 +77,8 @@ public class LiveDocWebSocketHandler extends TextWebSocketHandler {
             sendStoredUpdates(session, room);
         } else if ("cursor".equals(type)) {
             relayCursor(session, node);
+        } else if ("chat".equals(type)) {
+            relayChat(session, node);
         }
     }
 
@@ -99,9 +118,44 @@ public class LiveDocWebSocketHandler extends TextWebSocketHandler {
         }
     }
 
+    // pass a chat message to everyone else in the room
+    private void relayChat(WebSocketSession sender, JsonNode node) {
+        String room = sessionRoom.get(sender.getId());
+        if (room == null) return;
+        Set<WebSocketSession> members = rooms.get(room);
+        if (members == null) return;
+        String message = node.path("message").asText("").trim();
+        if (message.isEmpty()) return;
+        if (message.length() > 500) message = message.substring(0, 500);
+        String[] info = sessionInfo.getOrDefault(sender.getId(), new String[]{"Guest", "#888888"});
+        ObjectNode msg = mapper.createObjectNode();
+        msg.put("type", "chat");
+        msg.put("name", info[0]);
+        msg.put("color", info[1]);
+        msg.put("message", message);
+        msg.put("ts", System.currentTimeMillis());
+        String text;
+        try {
+            text = mapper.writeValueAsString(msg);
+        } catch (Exception e) {
+            return;
+        }
+        for (WebSocketSession member : members) {
+            if (member.getId().equals(sender.getId())) continue;
+            try {
+                if (member.isOpen()) member.sendMessage(new TextMessage(text));
+            } catch (Exception e) {
+                System.out.println("Could not send chat to " + member.getId() + ": " + e.getMessage());
+            }
+        }
+    }
+
     // a typing update arrived: remember it, pass it to everyone else in the room
     @Override
     protected void handleBinaryMessage(WebSocketSession session, BinaryMessage message) {
+        if ("view".equals(sessionPermission.get(session.getId()))) {
+            return; // view-only: typing updates dropped server-side
+        }
         String room = sessionRoom.get(session.getId());
         if (room == null) return;
         byte[] bytes = new byte[message.getPayload().remaining()];
@@ -165,8 +219,43 @@ public class LiveDocWebSocketHandler extends TextWebSocketHandler {
         }
     }
 
+    private String resolveWsPermission(String room, String share, String token) {
+        UUID documentId;
+        try {
+            documentId = UUID.fromString(room);
+        } catch (Exception e) {
+            return "edit"; // non-document room (tests)
+        }
+        try {
+            var rows = jdbc.queryForList("SELECT owner_id FROM documents WHERE id = ?", documentId);
+            if (rows.isEmpty()) return null;
+            Object owner = rows.get(0).get("owner_id");
+            if (owner == null) return "edit"; // unowned legacy document
+            UUID ownerId = (UUID) owner;
+            if (token != null && !token.isBlank()) {
+                try {
+                    String subject = jwtService.parse(token).getSubject();
+                    if (ownerId.toString().equals(subject)) return "owner";
+                } catch (Exception ignored) {}
+            }
+            if (share != null && !share.isBlank()) {
+                var shareRows = jdbc.queryForList(
+                        "SELECT permission FROM document_shares WHERE document_id = ? AND token = ?",
+                        documentId, share);
+                if (!shareRows.isEmpty()) {
+                    return (String) shareRows.get(0).get("permission");
+                }
+            }
+            return null;
+        } catch (Exception e) {
+            System.out.println("Permission check failed for room " + room + ": " + e.getMessage());
+            return null;
+        }
+    }
+
     private void leaveRoom(WebSocketSession session) {
         String room = sessionRoom.remove(session.getId());
+        sessionPermission.remove(session.getId());
         if (room != null) {
             Set<WebSocketSession> members = rooms.get(room);
             if (members != null) {
