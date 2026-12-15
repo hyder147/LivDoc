@@ -44,6 +44,9 @@ public class DocumentController {
     @PutMapping("/{id}")
     public ResponseEntity<Document> updateDoc(@PathVariable UUID id, @RequestBody Document updatedDoc) {
         return repository.findById(id).map(doc -> {
+            if (updatedDoc.getTitle() != null && !updatedDoc.getTitle().isBlank()) {
+                doc.setTitle(updatedDoc.getTitle());
+            }
             doc.setContent(updatedDoc.getContent());
             doc.setVersion(doc.getVersion() + 1);
             return ResponseEntity.ok(repository.save(doc));
