@@ -34,10 +34,17 @@ public class RunController {
                     "--network", "none", "--memory", "256m", "--cpus", "1", "--pids-limit", "64",
                     "node:22-slim", "node", "-");
             case "java" -> {
-                String className = "Main";
-                Matcher m = Pattern.compile("public\\s+class\\s+(\\w+)").matcher(request.code());
-                if (m.find()) className = m.group(1);
-                String script = "cat > " + className + ".java && javac " + className + ".java && java " + className;
+                String fileClass = "Main";
+                Matcher pub = Pattern.compile("public\\s+class\\s+(\\w+)").matcher(request.code());
+                if (pub.find()) fileClass = pub.group(1);
+                String runClass = fileClass;
+                int mainIndex = request.code().indexOf("static void main");
+                if (mainIndex >= 0) {
+                    Matcher cls = Pattern.compile("(?:public\\s+)?class\\s+(\\w+)")
+                            .matcher(request.code().substring(0, mainIndex));
+                    while (cls.find()) runClass = cls.group(1);
+                }
+                String script = "cat > " + fileClass + ".java && javac " + fileClass + ".java && java " + runClass;
                 command = List.of("docker", "run", "--rm", "-i",
                         "--network", "none", "--memory", "512m", "--cpus", "1", "--pids-limit", "128",
                         "eclipse-temurin:21-jdk", "sh", "-c", script);

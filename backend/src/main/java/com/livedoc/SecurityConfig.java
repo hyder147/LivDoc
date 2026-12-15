@@ -33,6 +33,7 @@ public class SecurityConfig {
                     session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                     .requestMatchers("/api/auth/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/p/**").permitAll()
                     .requestMatchers("/ws", "/ws/**").permitAll()
                     .requestMatchers(HttpMethod.GET, "/api/docs/*/versions", "/api/docs/*/versions/*").authenticated()
                     .requestMatchers(HttpMethod.GET, "/api/docs/welcome", "/api/docs/*").permitAll()

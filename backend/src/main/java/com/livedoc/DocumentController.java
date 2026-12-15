@@ -135,6 +135,39 @@ public class DocumentController {
         }).orElse(ResponseEntity.notFound().build());
     }
 
+    public record RenameRequest(String name) {}
+
+    @org.springframework.web.bind.annotation.PatchMapping("/{id}/rename")
+    public ResponseEntity<Map<String, Object>> renameDoc(@PathVariable UUID id,
+                                                         @RequestBody RenameRequest req,
+                                                         @AuthenticationPrincipal String userId) {
+        if (req.name() == null || req.name().isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Name cannot be empty"));
+        }
+        return repository.findById(id).map(doc -> {
+            UUID me = UUID.fromString(userId);
+            if (doc.getOwnerId() != null && !doc.getOwnerId().equals(me)) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body(Map.<String, Object>of("error", "Only the owner can rename"));
+            }
+            String name = req.name().trim();
+            if (doc.getProjectId() != null) {
+                String oldPath = doc.getFilePath() == null ? "" : doc.getFilePath();
+                int slash = oldPath.lastIndexOf('/');
+                String folder = slash >= 0 ? oldPath.substring(0, slash + 1) : "";
+                doc.setFilePath(name.contains("/") ? name : folder + name);
+                doc.setTitle(name.substring(name.lastIndexOf('/') + 1));
+            } else {
+                doc.setTitle(name);
+            }
+            repository.save(doc);
+            return ResponseEntity.ok(Map.<String, Object>of(
+                    "id", doc.getId().toString(),
+                    "title", doc.getTitle(),
+                    "filePath", doc.getFilePath() == null ? "" : doc.getFilePath()));
+        }).orElse(ResponseEntity.notFound().build());
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<Map<String, Object>> deleteDoc(@PathVariable UUID id,
                                                          @AuthenticationPrincipal String userId) {

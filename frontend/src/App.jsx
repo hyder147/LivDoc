@@ -70,6 +70,63 @@ function App() {
   const [filePathInput, setFilePathInput] = useState('');
   const [openTabs, setOpenTabs] = useState([]);
   const [showTerminal, setShowTerminal] = useState(false);
+  const [bottomTab, setBottomTab] = useState(null);
+  const [renameTarget, setRenameTarget] = useState(null);
+  const [renameInput, setRenameInput] = useState('');
+  const startRename = (d) => {
+    setRenameTarget(d);
+    setRenameInput(d.filePath || d.title || '');
+  };
+  const submitRename = async () => {
+    if (!renameTarget || !renameInput.trim()) return;
+    try {
+      const res = await fetch('http://localhost:8080/api/docs/' + renameTarget.id + '/rename', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ name: renameInput.trim() })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('Rename failed (' + res.status + ')'));
+      setDocList(prev => prev.map(d => d.id === renameTarget.id
+        ? { ...d, title: data.title, filePath: data.filePath || d.filePath } : d));
+      setOpenTabs(prev => prev.map(t => t.id === renameTarget.id
+        ? { ...t, title: data.title, filePath: data.filePath || t.filePath } : t));
+      if (doc?.id === renameTarget.id) {
+        setTitle(data.title);
+        setDoc(prev => prev ? { ...prev, title: data.title, filePath: data.filePath || prev.filePath } : prev);
+      }
+      setRenameTarget(null);
+      showToast('Renamed to ' + data.title);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+  const [bottomHeight, setBottomHeight] = useState(
+    () => parseInt(localStorage.getItem('livedoc-bottom-height') || '300', 10));
+  const startBottomResize = (e) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startHeight = bottomHeight;
+    const onMove = (moveEvent) => {
+      const next = Math.max(120, Math.min(window.innerHeight - 200,
+        startHeight + (startY - moveEvent.clientY)));
+      setBottomHeight(next);
+      localStorage.setItem('livedoc-bottom-height', String(next));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+  const toggleBottomTab = (tab) => {
+    setBottomTab(prev => {
+      const next = prev === tab ? null : tab;
+      setShowTerminal(next === 'terminal');
+      return next;
+    });
+  };
   const terminalDivRef = useRef(null);
   const termInstanceRef = useRef(null);
   const termWsRef = useRef(null);
@@ -78,6 +135,8 @@ function App() {
   const [githubUrl, setGithubUrl] = useState('');
   const [githubBusy, setGithubBusy] = useState(false);
   const [showGithub, setShowGithub] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
+  const [previewHtml, setPreviewHtml] = useState('');
   const [githubToken, setGithubToken] = useState('');
   const [commitMessage, setCommitMessage] = useState('Update from LiveDoc');
   const [pdfView, setPdfView] = useState('editor');
@@ -546,6 +605,8 @@ function App() {
     if (runBusy) return;
     setRunBusy(true);
     setRunOutput({ output: 'Running...', exitCode: null, timeMs: null });
+    setBottomTab('output');
+    setShowTerminal(false);
     try {
       const res = await fetch('http://localhost:8080/api/run', {
         method: 'POST',
@@ -645,7 +706,7 @@ function App() {
         if (runRef.current) runRef.current();
       } else if (mod && e.key === '`') {
         e.preventDefault();
-        setShowTerminal(prev => !prev);
+        toggleBottomTab('terminal');
       } else if (mod && e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         const action = editorRef.current?.getAction('editor.action.formatDocument');
@@ -927,6 +988,79 @@ function App() {
       showToast(err.message);
     } finally {
       setGithubBusy(false);
+    }
+  };
+
+  const buildPreview = async () => {
+    let html = '';
+    let css = '';
+    let js = '';
+    const projectFiles = doc?.projectId
+      ? docList.filter(d => d.projectId === doc.projectId)
+      : [];
+    if (projectFiles.length > 0) {
+      for (const file of projectFiles) {
+        const path = (file.filePath || file.title || '').toLowerCase();
+        if (!/\.(html|css|js)$/.test(path)) continue;
+        let fileContent = file.id === doc.id ? content : null;
+        if (fileContent === null) {
+          try {
+            const res = await fetch('http://localhost:8080/api/docs/' + file.id, {
+              headers: authHeaders()
+            });
+            if (res.ok) fileContent = (await res.json()).content || '';
+          } catch { fileContent = ''; }
+        }
+        if (path.endsWith('.html')) html = fileContent || '';
+        else if (path.endsWith('.css')) css += '\n' + (fileContent || '');
+        else if (path.endsWith('.js')) js += '\n' + (fileContent || '');
+      }
+    }
+    if (!html && (language === 'html' || (doc?.filePath || '').endsWith('.html'))) {
+      html = content;
+    }
+    if (!html) {
+      html = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>'
+        + '<p style="font-family:sans-serif;padding:20px">No HTML file found. '
+        + 'Open an .html file or a project containing index.html.</p></body></html>';
+    }
+    if (css && !html.includes('<style')) {
+      html = html.replace('</head>', '<style>' + css + '</style></head>');
+    } else if (css) {
+      html = html.replace('</head>', '<style>' + css + '</style></head>');
+    }
+    if (js) {
+      html = html.replace('</body>', '<script>' + js.replace(/<\/script>/g, '<\\/script>') + '</' + 'script></body>');
+    }
+    setPreviewHtml(html);
+  };
+
+  useEffect(() => {
+    if (!showPreview) return;
+    const timer = setTimeout(buildPreview, 500);
+    return () => clearTimeout(timer);
+  }, [showPreview, content, doc?.id]);
+
+  const deploySite = async () => {
+    if (!previewHtml) { showToast('Open Preview first'); return; }
+    try {
+      const project = projects.find(pr => pr.id === doc?.projectId);
+      const res = await fetch('http://localhost:8080/api/deploy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({
+          projectId: doc?.projectId || null,
+          name: project?.name || title || 'site',
+          html: previewHtml
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('Deploy failed (' + res.status + ')'));
+      try { await navigator.clipboard.writeText(data.url); } catch {}
+      showToast('Deployed: ' + data.url + ' (copied)');
+      window.open(data.url, '_blank');
+    } catch (err) {
+      showToast(err.message);
     }
   };
 
@@ -1591,6 +1725,7 @@ function App() {
                         <button
                           key={d.id}
                           onClick={() => openDocument(d.id)}
+                          onDoubleClick={() => startRename(d)}
                           className={'doc-item file-item' + (doc?.id === d.id ? ' active' : '')}
                           style={{ paddingLeft: (12 + depth * 14) + 'px' }}
                           title={d.filePath}
@@ -1627,6 +1762,7 @@ function App() {
             <button
               key={d.id}
               onClick={() => openDocument(d.id)}
+              onDoubleClick={() => startRename(d)}
               className={'doc-item' + (doc?.id === d.id ? ' active' : '')}
             >
               <span className="doc-title">{d.title}</span>
@@ -1684,9 +1820,9 @@ function App() {
             <button className={'btn' + (showShare ? ' active' : '')} onClick={() => { setShowShare(!showShare); setShareLink(''); }}>Share</button>
           )}
           <button
-            className={'btn' + (showTerminal ? ' active' : '')}
+            className={'btn' + (bottomTab === 'terminal' ? ' active' : '')}
             title="Toggle terminal (Ctrl+`)"
-            onClick={() => setShowTerminal(!showTerminal)}
+            onClick={() => toggleBottomTab('terminal')}
           >
             Terminal
           </button>
@@ -1711,6 +1847,11 @@ function App() {
           </button>
           <button className="btn" onClick={downloadDocument}>Download</button>
           <button className="btn" onClick={exportPdf} title="Export current document as PDF">Export PDF</button>
+          <button
+            className={'btn' + (showPreview ? ' active' : '')}
+            onClick={() => setShowPreview(!showPreview)}
+            title="Live HTML preview"
+          >Preview</button>
           <button className="btn" onClick={toggleHistory}>
             {showHistory ? 'Hide history' : 'History'}
           </button>
@@ -1828,7 +1969,7 @@ function App() {
         )}
 
         <div className="workspace">
-          <div className={'editor-wrap' + (isPdfDoc && pdfView !== 'editor' ? ' split' : '')}>
+          <div className={'editor-wrap' + ((isPdfDoc && pdfView !== 'editor') || showPreview ? ' split' : '')}>
             <div className="editor-frame" style={{ display: (isPdfDoc && pdfView === 'pdf') || isImageDoc ? 'none' : 'block' }}>
               <Editor
                 height="100%"
@@ -1909,6 +2050,25 @@ function App() {
                 }}
               />
             </div>
+            {showPreview && (
+              <div className="preview-pane">
+                <div className="preview-bar">
+                  <span>Live preview</span>
+                  <button className="mini-btn" onClick={buildPreview}>Refresh</button>
+                  <button className="mini-btn primary" onClick={deploySite}>Deploy</button>
+                  <button className="mini-btn" onClick={() => {
+                    const win = window.open('', '_blank');
+                    if (win) { win.document.write(previewHtml); win.document.close(); }
+                  }}>Open in tab</button>
+                </div>
+                <iframe
+                  title="Live preview"
+                  className="preview-frame"
+                  sandbox="allow-scripts allow-modals"
+                  srcDoc={previewHtml}
+                ></iframe>
+              </div>
+            )}
             {isImageDoc && imageUrl && (
               <div className="image-pane">
                 <div className="image-stage">
@@ -2103,35 +2263,68 @@ function App() {
           </div>
         </div>
 
-      {showTerminal && (
-        <div className="terminal-drawer">
-          <div className="run-panel-header">
-            <span>Terminal — sandbox{doc?.projectId ? ' · project files copied in' : ''}</span>
-            <button className="logout-btn" onClick={() => setShowTerminal(false)}>Close</button>
-          </div>
-          <div className="terminal-body" ref={terminalDivRef}></div>
-        </div>
-      )}
-
-      {runOutput && (
-        <div className="run-panel">
-          <div className="run-panel-header">
-            <span>
+      {bottomTab && (
+        <div className="bottom-panel" style={{ height: bottomHeight + 'px' }}>
+          <div className="bottom-resize" onMouseDown={startBottomResize} title="Drag to resize"></div>
+          <div className="bottom-tabs">
+            <button
+              className={'bottom-tab' + (bottomTab === 'output' ? ' active' : '')}
+              onClick={() => toggleBottomTab('output')}
+            >
               Output
-              {runOutput.exitCode !== null && (
+              {runOutput && runOutput.exitCode !== null && (
                 <span className={runOutput.exitCode === 0 ? 'run-ok' : 'run-err'}>
                   {' '}· exit {runOutput.exitCode}
                 </span>
               )}
-              {runOutput.timeMs !== null && <span className="run-time"> · {runOutput.timeMs} ms</span>}
-            </span>
-            <button className="logout-btn" onClick={() => setRunOutput(null)}>Close</button>
+              {runOutput && runOutput.timeMs !== null && (
+                <span className="run-time"> · {runOutput.timeMs} ms</span>
+              )}
+            </button>
+            <button
+              className={'bottom-tab' + (bottomTab === 'terminal' ? ' active' : '')}
+              onClick={() => toggleBottomTab('terminal')}
+            >
+              Terminal
+            </button>
+            <span className="bottom-tabs-spacer"></span>
+            {bottomTab === 'output' && runOutput && (
+              <button className="mini-btn" onClick={() => setRunOutput(null)}>Clear</button>
+            )}
+            <button className="mini-btn" onClick={() => toggleBottomTab(bottomTab)}>✕</button>
           </div>
-          <pre className="run-output">{runOutput.output}</pre>
+          {bottomTab === 'output' && (
+            <pre className="run-output">
+              {runOutput ? runOutput.output : 'Run your code to see output here.'}
+            </pre>
+          )}
+          {bottomTab === 'terminal' && (
+            <div className="terminal-body" ref={terminalDivRef}></div>
+          )}
         </div>
       )}
       </div>
 
+
+      {renameTarget && (
+        <div className="modal-overlay" onClick={() => setRenameTarget(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3>Rename {renameTarget.projectId ? 'file' : 'document'}</h3>
+            <input
+              className="modal-input"
+              value={renameInput}
+              autoFocus
+              onChange={(e) => setRenameInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') submitRename(); }}
+              placeholder={renameTarget.projectId ? 'src/Main.java' : 'Document name'}
+            />
+            <div className="modal-actions">
+              <button className="btn" onClick={() => setRenameTarget(null)}>Cancel</button>
+              <button className="btn primary" onClick={submitRename}>Rename</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {diffVersion && (
         <div className="modal-overlay" onClick={() => setDiffVersion(null)}>
