@@ -27,6 +27,7 @@ function App() {
   const hasSyncedRef = useRef(false);
   const docRef = useRef(null);
   const [myName, setMyName] = useState('');
+  const [language, setLanguage] = useState('java');
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiAnswer, setAiAnswer] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
@@ -207,10 +208,10 @@ function App() {
       }
     }
     if (selected) {
-      return question + '\n\nSelected code:\n```java\n' + selected + '\n```';
+      return question + '\n\nSelected code:\n```' + language + '\n' + selected + '\n```';
     }
     if (content) {
-      return question + '\n\nCurrent document:\n```java\n' + content.slice(0, 4000) + '\n```';
+      return question + '\n\nCurrent document:\n```' + language + '\n' + content.slice(0, 4000) + '\n```';
     }
     return question;
   };
@@ -240,6 +241,24 @@ function App() {
     } finally {
       setAiBusy(false);
     }
+  };
+
+  const extractCode = (text) => {
+    const match = text.match(/```[a-zA-Z#+-]*\n([\s\S]*?)```/);
+    return match ? match[1].trimEnd() : null;
+  };
+
+  const insertAiCode = () => {
+    const code = extractCode(aiAnswer);
+    const editor = editorRef.current;
+    if (!code || !editor) return;
+    const selection = editor.getSelection();
+    editor.executeEdits('ai-insert', [{
+      range: selection,
+      text: code,
+      forceMoveMarkers: true
+    }]);
+    editor.focus();
   };
 
   const handleNew = async () => {
@@ -289,7 +308,7 @@ function App() {
       <div style={{ height: '60vh', border: '1px solid #444', marginBottom: '10px' }}>
         <Editor
           height="100%"
-          defaultLanguage="java"
+          language={language}
           onMount={(editor, monaco) => {
             editorRef.current = editor;
             monacoRef.current = monaco;
@@ -323,6 +342,27 @@ function App() {
 
       <div style={{ marginTop: '20px', textAlign: 'left' }}>
         <div style={{ display: 'flex', gap: '10px', marginBottom: '10px' }}>
+          <select
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+            style={{ padding: '8px', fontSize: '14px', background: '#2a2a2a', color: 'white', border: '1px solid #555', borderRadius: '4px' }}
+          >
+            <option value="java">Java</option>
+            <option value="python">Python</option>
+            <option value="javascript">JavaScript</option>
+            <option value="typescript">TypeScript</option>
+            <option value="c">C</option>
+            <option value="cpp">C++</option>
+            <option value="csharp">C#</option>
+            <option value="php">PHP</option>
+            <option value="go">Go</option>
+            <option value="rust">Rust</option>
+            <option value="html">HTML</option>
+            <option value="css">CSS</option>
+            <option value="sql">SQL</option>
+            <option value="markdown">Markdown (notes)</option>
+            <option value="plaintext">Plain text (notepad)</option>
+          </select>
           <button
             onClick={() => askAi('Explain this code simply, step by step.')}
             disabled={aiBusy}
@@ -358,6 +398,14 @@ function App() {
           <pre style={{ whiteSpace: 'pre-wrap', background: '#1e1e1e', border: '1px solid #444', borderRadius: '4px', padding: '15px', marginTop: '10px', fontSize: '14px', maxHeight: '300px', overflowY: 'auto' }}>
             {aiAnswer}
           </pre>
+        )}
+        {aiAnswer && extractCode(aiAnswer) && !aiBusy && (
+          <button
+            onClick={insertAiCode}
+            style={{ marginTop: '10px', padding: '8px 14px', fontSize: '14px', cursor: 'pointer', background: '#2e7d32', color: 'white', border: 'none', borderRadius: '4px' }}
+          >
+            Insert code into document
+          </button>
         )}
       </div>
     </div>
