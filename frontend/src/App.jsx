@@ -420,13 +420,15 @@ function App() {
     if (!question || aiBusy) return;
     const prompt = buildPrompt(question);
     setAiBusy(true);
-    setAiAnswer('');
+    setAiAnswer('Reviewing your code... (local AI, first answer can take 20-60 seconds)');
     try {
       const res = await fetch('http://localhost:8080/api/ai/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ prompt })
       });
+      if (!res.ok) throw new Error('Backend returned ' + res.status);
+      setAiAnswer('');
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       while (true) {
@@ -440,6 +442,56 @@ function App() {
     } finally {
       setAiBusy(false);
     }
+  };
+
+  const reviewCode = async () => {
+    if (aiBusy || !content.trim()) return;
+    const numbered = content.split('\n')
+      .map((line, i) => (i + 1) + ': ' + line)
+      .join('\n')
+      .slice(0, 8000);
+    const prompt = 'You are a senior code reviewer. Review this ' + language + ' code.\n'
+      + 'List findings only, most serious first. Use exactly this format per finding:\n'
+      + '[HIGH|MEDIUM|LOW] Line N: problem in one sentence. Fix: how to fix in one sentence.\n'
+      + 'Check: bugs, null/edge cases, security, performance, readability. '
+      + 'If code is good, say "No serious issues found" and list at most 2 small improvements. '
+      + 'Do not rewrite the whole code.\n\nCode:\n' + numbered;
+    setAiBusy(true);
+    setAiAnswer('');
+    try {
+      const res = await fetch('http://localhost:8080/api/ai/ask', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ prompt })
+      });
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        setAiAnswer(prev => prev + decoder.decode(value, { stream: true }));
+      }
+    } catch (err) {
+      setAiAnswer('Review failed: ' + err.message + ' (is Ollama running?)');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const renderAiAnswer = () => {
+    if (!aiAnswer) return 'Select some code and ask, or type a question below. Answers stream here.';
+    return aiAnswer.split('\n').map((line, i) => {
+      const match = line.match(/Line (\d+)/);
+      if (!match) return <div key={i}>{line || '\u00a0'}</div>;
+      return (
+        <div
+          key={i}
+          className="ai-finding"
+          title="Click to jump to line"
+          onClick={() => jumpToLine(parseInt(match[1], 10))}
+        >{line}</div>
+      );
+    });
   };
 
   const extractCode = (text) => {
@@ -2180,9 +2232,12 @@ function App() {
               <button className="chip-btn" onClick={() => askAi('Find bugs or problems in this code. List each problem and how to fix it.')} disabled={aiBusy}>
                 Find bugs
               </button>
+              <button className="chip-btn" onClick={reviewCode} disabled={aiBusy}>
+                Review code
+              </button>
             </div>
             <div className={'ai-answer' + (aiAnswer ? '' : ' empty')}>
-              {aiAnswer || 'Select some code and ask, or type a question below. Answers stream here.'}
+              {renderAiAnswer()}
             </div>
             {aiAnswer && extractCode(aiAnswer) && !aiBusy && (
               <button className="insert-btn" onClick={insertAiCode}>

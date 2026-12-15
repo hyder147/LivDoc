@@ -252,3 +252,6 @@
 .modal-input { background: #0f1115; border: 1px solid #232836; border-radius: 10px; color: #e6eaf2; padding: 11px 13px; font-size: 14px; outline: none; }
 .modal-input:focus { border-color: #7c6cff; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
+
+.ai-finding { cursor: pointer; border-radius: 6px; padding: 2px 6px; margin: 0 -6px; }
+.ai-finding:hover { background: #1b2030; color: #fff; }
