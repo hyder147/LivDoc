@@ -27,6 +27,9 @@ function App() {
   const hasSyncedRef = useRef(false);
   const docRef = useRef(null);
   const [myName, setMyName] = useState('');
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiAnswer, setAiAnswer] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
   const myColor = useRef(['#e91e63', '#2196f3', '#4caf50', '#ff9800', '#9c27b0', '#00bcd4'][Math.floor(Math.random() * 6)]);
   const wsRef = useRef(null);
 
@@ -194,6 +197,51 @@ function App() {
     setupYjs();
   }, [doc?.id]);
 
+  const buildPrompt = (question) => {
+    const editor = editorRef.current;
+    let selected = '';
+    if (editor) {
+      const sel = editor.getSelection();
+      if (sel && !sel.isEmpty()) {
+        selected = editor.getModel().getValueInRange(sel);
+      }
+    }
+    if (selected) {
+      return question + '\n\nSelected code:\n```java\n' + selected + '\n```';
+    }
+    if (content) {
+      return question + '\n\nCurrent document:\n```java\n' + content.slice(0, 4000) + '\n```';
+    }
+    return question;
+  };
+
+  const askAi = async (promptOverride) => {
+    const question = (promptOverride || aiPrompt).trim();
+    if (!question || aiBusy) return;
+    const prompt = buildPrompt(question);
+    setAiBusy(true);
+    setAiAnswer('');
+    try {
+      const res = await fetch('http://localhost:8080/api/ai/ask', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt })
+      });
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const piece = decoder.decode(value, { stream: true });
+        setAiAnswer(prev => prev + piece);
+      }
+    } catch (err) {
+      setAiAnswer('AI request failed: ' + err.message + ' (is the backend and Ollama running?)');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
   const handleNew = async () => {
     const res = await fetch('http://localhost:8080/api/docs', {
       method: 'POST',
@@ -272,6 +320,46 @@ function App() {
       >
         {saving ? 'Saving...' : 'Save Document'}
       </button>
+
+      <div style={{ marginTop: '20px', textAlign: 'left' }}>
+        <div style={{ display: 'flex', gap: '10px', marginBottom: '10px' }}>
+          <button
+            onClick={() => askAi('Explain this code simply, step by step.')}
+            disabled={aiBusy}
+            style={{ padding: '8px 14px', fontSize: '14px', cursor: 'pointer', background: '#37474f', color: 'white', border: 'none', borderRadius: '4px' }}
+          >
+            Explain selection
+          </button>
+          <button
+            onClick={() => askAi('Find bugs or problems in this code. List each problem and how to fix it.')}
+            disabled={aiBusy}
+            style={{ padding: '8px 14px', fontSize: '14px', cursor: 'pointer', background: '#37474f', color: 'white', border: 'none', borderRadius: '4px' }}
+          >
+            Find bugs
+          </button>
+        </div>
+        <div style={{ display: 'flex', gap: '10px' }}>
+          <input
+            value={aiPrompt}
+            onChange={(e) => setAiPrompt(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') askAi(); }}
+            placeholder="Ask the AI pair programmer..."
+            style={{ flex: 1, padding: '10px', fontSize: '15px', background: '#2a2a2a', color: 'white', border: '1px solid #555', borderRadius: '4px' }}
+          />
+          <button
+            onClick={() => askAi()}
+            disabled={aiBusy}
+            style={{ padding: '10px 20px', fontSize: '15px', cursor: 'pointer', background: '#6a1b9a', color: 'white', border: 'none', borderRadius: '4px' }}
+          >
+            {aiBusy ? 'Thinking...' : 'Ask AI'}
+          </button>
+        </div>
+        {aiAnswer && (
+          <pre style={{ whiteSpace: 'pre-wrap', background: '#1e1e1e', border: '1px solid #444', borderRadius: '4px', padding: '15px', marginTop: '10px', fontSize: '14px', maxHeight: '300px', overflowY: 'auto' }}>
+            {aiAnswer}
+          </pre>
+        )}
+      </div>
     </div>
   );
 }
