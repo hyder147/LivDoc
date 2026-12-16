@@ -80,7 +80,7 @@ function App() {
   const submitRename = async () => {
     if (!renameTarget || !renameInput.trim()) return;
     try {
-      const res = await fetch('http://localhost:8080/api/docs/' + renameTarget.id + '/rename', {
+      const res = await fetch('' + '/api/docs/' + renameTarget.id + '/rename', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ name: renameInput.trim() })
@@ -175,7 +175,7 @@ function App() {
   const wsRef = useRef(null);
 
   const refreshList = () => {
-    fetch('http://localhost:8080/api/docs', { headers: authHeaders() })
+    fetch('' + '/api/docs', { headers: authHeaders() })
       .then(res => res.json())
       .then(setDocList)
       .catch(err => console.error("Error fetching list:", err));
@@ -187,7 +187,7 @@ function App() {
       ? prev
       : [...prev, { id, title: known?.title || 'Document', filePath: known?.filePath || '' }]);
     const shareQuery = shareRef.current?.docId === id ? '?share=' + shareRef.current.token : '';
-    fetch('http://localhost:8080/api/docs/' + id + shareQuery, { headers: authHeaders() })
+    fetch('' + '/api/docs/' + id + shareQuery, { headers: authHeaders() })
       .then(res => res.json())
       .then(data => {
         setDoc(data);
@@ -207,7 +207,7 @@ function App() {
     if (docId) {
       openDocument(docId);
     } else {
-      fetch('http://localhost:8080/api/docs/welcome')
+      fetch('' + '/api/docs/welcome')
         .then(res => res.json())
         .then(data => {
           setDoc(data);
@@ -238,7 +238,7 @@ function App() {
     let ws = null;
 
     const connect = () => {
-      ws = new WebSocket('ws://localhost:8080/ws');
+      ws = new WebSocket((window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host + '/ws');
       wsRef.current = ws;
       ws.binaryType = 'arraybuffer';
       ws.onopen = () => {
@@ -422,7 +422,7 @@ function App() {
     setAiBusy(true);
     setAiAnswer('Reviewing your code... (local AI, first answer can take 20-60 seconds)');
     try {
-      const res = await fetch('http://localhost:8080/api/ai/ask', {
+      const res = await fetch('' + '/api/ai/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ prompt })
@@ -459,7 +459,7 @@ function App() {
     setAiBusy(true);
     setAiAnswer('');
     try {
-      const res = await fetch('http://localhost:8080/api/ai/ask', {
+      const res = await fetch('' + '/api/ai/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ prompt })
@@ -515,7 +515,7 @@ function App() {
   const toggleHistory = async () => {
     if (!showHistory && doc?.id) {
       try {
-        const res = await fetch(`http://localhost:8080/api/docs/${doc.id}/versions`, { headers: authHeaders() });
+        const res = await fetch(`${window.location.origin}/api/docs/${doc.id}/versions`, { headers: authHeaders() });
         setVersions(await res.json());
       } catch (err) {
         setVersions([]);
@@ -526,7 +526,7 @@ function App() {
 
   const viewDiff = async (v) => {
     try {
-      const res = await fetch(`http://localhost:8080/api/docs/${doc.id}/versions/${v.id}`, { headers: authHeaders() });
+      const res = await fetch(`${window.location.origin}/api/docs/${doc.id}/versions/${v.id}`, { headers: authHeaders() });
       if (!res.ok) throw new Error('Could not load version');
       const snap = await res.json();
       setDiffVersion({ id: v.id, version: v.version, content: snap.content || '' });
@@ -547,7 +547,7 @@ function App() {
 
   const doRestore = async (versionId) => {
     try {
-      const res = await fetch(`http://localhost:8080/api/docs/${doc.id}/versions/${versionId}`, { headers: authHeaders() });
+      const res = await fetch(`${window.location.origin}/api/docs/${doc.id}/versions/${versionId}`, { headers: authHeaders() });
       const snap = await res.json();
       const ydoc = ydocRef.current;
       if (ydoc) {
@@ -568,7 +568,7 @@ function App() {
   const doAuth = async () => {
     setAuthError('');
     try {
-      const res = await fetch('http://localhost:8080/api/auth/' + authMode, {
+      const res = await fetch('' + '/api/auth/' + authMode, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: authEmail, password: authPassword, name: authName })
@@ -601,7 +601,7 @@ function App() {
 
   const doDelete = async (d) => {
     try {
-      const res = await fetch('http://localhost:8080/api/docs/' + d.id, {
+      const res = await fetch('' + '/api/docs/' + d.id, {
         method: 'DELETE',
         headers: authHeaders()
       });
@@ -639,7 +639,7 @@ function App() {
 
   const createShareLink = async (perm) => {
     try {
-      const res = await fetch(`http://localhost:8080/api/docs/${doc.id}/share`, {
+      const res = await fetch(`${window.location.origin}/api/docs/${doc.id}/share`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ permission: perm })
@@ -660,7 +660,7 @@ function App() {
     setBottomTab('output');
     setShowTerminal(false);
     try {
-      const res = await fetch('http://localhost:8080/api/run', {
+      const res = await fetch('' + '/api/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ language, code: content })
@@ -697,7 +697,7 @@ function App() {
   const loadComments = async () => {
     if (!doc?.id) return;
     try {
-      const res = await fetch('http://localhost:8080/api/docs/' + doc.id + '/comments', {
+      const res = await fetch('' + '/api/docs/' + doc.id + '/comments', {
         headers: { ...authHeaders() }
       });
       if (res.ok) setComments(await res.json());
@@ -709,7 +709,7 @@ function App() {
     if (!text || !doc?.id) return;
     const line = editorRef.current?.getPosition()?.lineNumber || 1;
     try {
-      const res = await fetch('http://localhost:8080/api/docs/' + doc.id + '/comments', {
+      const res = await fetch('' + '/api/docs/' + doc.id + '/comments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ line, author: myName, text })
@@ -726,7 +726,7 @@ function App() {
   const deleteComment = async (commentId) => {
     if (!doc?.id) return;
     try {
-      await fetch('http://localhost:8080/api/docs/' + doc.id + '/comments/' + commentId, {
+      await fetch('' + '/api/docs/' + doc.id + '/comments/' + commentId, {
         method: 'DELETE',
         headers: { ...authHeaders() }
       });
@@ -771,7 +771,7 @@ function App() {
 
   const loadProjects = async () => {
     try {
-      const res = await fetch('http://localhost:8080/api/projects', { headers: authHeaders() });
+      const res = await fetch('' + '/api/projects', { headers: authHeaders() });
       if (res.ok) setProjects(await res.json());
     } catch {}
   };
@@ -782,7 +782,7 @@ function App() {
     const name = projectNameInput.trim();
     if (!name) return;
     try {
-      const res = await fetch('http://localhost:8080/api/projects', {
+      const res = await fetch('' + '/api/projects', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ name })
@@ -807,7 +807,7 @@ function App() {
       danger: true,
       onConfirm: async () => {
         try {
-          const res = await fetch('http://localhost:8080/api/projects/' + project.id, {
+          const res = await fetch('' + '/api/projects/' + project.id, {
             method: 'DELETE',
             headers: authHeaders()
           });
@@ -835,7 +835,7 @@ function App() {
     if (!path) return;
     const title = path.split('/').pop();
     try {
-      const res = await fetch('http://localhost:8080/api/docs', {
+      const res = await fetch('' + '/api/docs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
@@ -876,7 +876,7 @@ function App() {
     const token = localStorage.getItem('livedoc-token') || '';
     const projectId = doc?.projectId || '';
     const ws = new WebSocket(
-      'ws://localhost:8080/ws/terminal?token=' + encodeURIComponent(token) +
+      (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host + '/ws/terminal?token=' + encodeURIComponent(token) +
       '&projectId=' + encodeURIComponent(projectId));
     termWsRef.current = ws;
     ws.onmessage = (e) => term.write(e.data);
@@ -1002,7 +1002,7 @@ function App() {
     if (!githubUrl.trim()) { showToast('Paste a GitHub repo URL'); return; }
     setGithubBusy(true);
     try {
-      const res = await fetch('http://localhost:8080/api/github/import', {
+      const res = await fetch('' + '/api/github/import', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ repoUrl: githubUrl.trim() })
@@ -1027,7 +1027,7 @@ function App() {
     if (!projectId) { showToast('Open a file from a GitHub-imported project first'); return; }
     setGithubBusy(true);
     try {
-      const res = await fetch('http://localhost:8080/api/github/push', {
+      const res = await fetch('' + '/api/github/push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ projectId, message: commitMessage, token: githubToken || undefined })
@@ -1057,7 +1057,7 @@ function App() {
         let fileContent = file.id === doc.id ? content : null;
         if (fileContent === null) {
           try {
-            const res = await fetch('http://localhost:8080/api/docs/' + file.id, {
+            const res = await fetch('' + '/api/docs/' + file.id, {
               headers: authHeaders()
             });
             if (res.ok) fileContent = (await res.json()).content || '';
@@ -1097,7 +1097,7 @@ function App() {
     if (!previewHtml) { showToast('Open Preview first'); return; }
     try {
       const project = projects.find(pr => pr.id === doc?.projectId);
-      const res = await fetch('http://localhost:8080/api/deploy', {
+      const res = await fetch('' + '/api/deploy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
@@ -1142,7 +1142,7 @@ function App() {
 
     try {
       showToast('Importing ' + files.length + ' file(s)...');
-      const projRes = await fetch('http://localhost:8080/api/projects', {
+      const projRes = await fetch('' + '/api/projects', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ name: projectName })
@@ -1158,7 +1158,7 @@ function App() {
         const isPdf = path.toLowerCase().endsWith('.pdf');
         const isImage = /\.(png|jpe?g|webp)$/i.test(path);
         const content = isPdf ? await extractPdfText(file) : isImage ? '# ' + file.name + '\n\nImage document — use the image editor above.' : await file.text();
-        const res = await fetch('http://localhost:8080/api/docs', {
+        const res = await fetch('' + '/api/docs', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify({
@@ -1176,7 +1176,7 @@ function App() {
             if (created?.id) {
               const form = new FormData();
               form.append('file', file);
-              await fetch('http://localhost:8080/api/docs/' + created.id + '/file', {
+              await fetch('' + '/api/docs/' + created.id + '/file', {
                 method: 'POST',
                 headers: authHeaders(),
                 body: form
@@ -1203,7 +1203,7 @@ function App() {
     if (!isImageDoc || !doc?.id) { setImageUrl(''); return; }
     let url = '';
     (async () => {
-      const res = await fetch('http://localhost:8080/api/docs/' + doc.id + '/file', {
+      const res = await fetch('' + '/api/docs/' + doc.id + '/file', {
         headers: authHeaders()
       });
       if (!res.ok) return;
@@ -1295,7 +1295,7 @@ function App() {
 
     setImageBusy(true);
     try {
-      const res = await fetch('http://localhost:8080/api/image/edit', {
+      const res = await fetch('' + '/api/image/edit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
@@ -1376,7 +1376,7 @@ function App() {
       const blob = await new Promise((resolve) => out.toBlob(resolve, 'image/png'));
       const form = new FormData();
       form.append('file', blob, (title || 'image') + '.png');
-      await fetch('http://localhost:8080/api/docs/' + doc.id + '/file', {
+      await fetch('' + '/api/docs/' + doc.id + '/file', {
         method: 'POST', headers: authHeaders(), body: form
       });
       setImageUrl(URL.createObjectURL(blob));
@@ -1419,7 +1419,7 @@ function App() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('http://localhost:8080/api/docs/' + doc.id + '/file', {
+        const res = await fetch('' + '/api/docs/' + doc.id + '/file', {
           headers: authHeaders()
         });
         if (!res.ok) {
@@ -1494,7 +1494,7 @@ function App() {
 
   const exportStampedPdf = async () => {
     try {
-      const res = await fetch('http://localhost:8080/api/docs/' + doc.id + '/file', {
+      const res = await fetch('' + '/api/docs/' + doc.id + '/file', {
         headers: authHeaders()
       });
       if (!res.ok) throw new Error('Original PDF not stored. Re-import it first.');
@@ -1540,7 +1540,7 @@ function App() {
       if (m) maxNum = Math.max(maxNum, m[1] ? parseInt(m[1], 10) : 1);
     });
     const title = 'Untitled ' + (maxNum + 1);
-    const res = await fetch('http://localhost:8080/api/docs', {
+    const res = await fetch('' + '/api/docs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify({ title, content: '' })
@@ -1555,7 +1555,7 @@ function App() {
     setSaving(true);
     setSaveStatus('');
     try {
-      const res = await fetch(`http://localhost:8080/api/docs/${doc.id}`, {
+      const res = await fetch(`${window.location.origin}/api/docs/${doc.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ ...doc, title, content, language })
@@ -1658,7 +1658,7 @@ function App() {
         for (let i = 0; i < update.length; i += chunk) {
           binary += String.fromCharCode.apply(null, update.subarray(i, i + chunk));
         }
-        const res = await fetch('http://localhost:8080/api/docs/' + docId + '/snapshot', {
+        const res = await fetch('' + '/api/docs/' + docId + '/snapshot', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
           body: JSON.stringify({ updateBase64: btoa(binary) })
@@ -2050,7 +2050,7 @@ function App() {
                         endColumn: model.getLineMaxColumn(model.getLineCount())
                       });
                       try {
-                        const res = await fetch('http://localhost:8080/api/ai/complete', {
+                        const res = await fetch('' + '/api/ai/complete', {
                           method: 'POST',
                           headers: {
                             'Content-Type': 'application/json',
