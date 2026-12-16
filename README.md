@@ -1,60 +1,118 @@
 # LiveDoc
 
-Real-time collaborative code editor with an AI pair programmer — Google Docs for code.
+**Google Docs for code, self-hosted.** A real-time collaborative code
+editor with a local AI pair programmer: several people type in the same
+document at once, see each other's cursors, run the code in a sandbox,
+and ask an AI that runs on your own machine — no code leaves the box.
 
-Phase 1 (done): single-user editing — Spring Boot REST API, PostgreSQL + Flyway, React + Monaco editor.
-Phase 2 (next): live collaboration — rooms, presence, OT/CRDT sync, Redis pub/sub.
-Phase 3: AI pair programmer. Phase 4: polish, access control, deployment.
+<!-- Add screenshots here before sharing widely:
+     1. Two windows editing the same document, coloured cursors visible
+     2. AI code review with a finding jumping to its line
+     3. Run-code output / integrated terminal -->
+
+## What it does
+
+### Live collaboration
+- Character-level sync with **Yjs (CRDT)** over a raw WebSocket —
+  type in one window, it appears in the other, no refresh, no conflicts
+- Per-document rooms, presence list, and live remote cursors with
+  name flags (Monaco decorations)
+- Updates persist to PostgreSQL and replay to late joiners;
+  auto-reconnect with catch-up, so offline typing merges back in
+- Room chat and line comments that jump to the commented line
+- Share links with **view-only or edit** permission — view-only
+  typing is dropped on the server, not just hidden in the UI
+
+### AI pair programmer (local)
+- Runs on **Ollama** (`qwen2.5-coder:3b`) — private, free, offline
+- Explain / Find bugs on the selection or the whole document,
+  streamed token by token; insert the answer straight into the
+  document so collaborators see it too
+- **AI code review** with findings that jump to the exact line
+- Ghost-text autocomplete (fill-in-the-middle) with a top-bar toggle
+- 15-language selector for explanations
+
+### A real workspace, not just an editor
+- Accounts with JWT login and document ownership; document list,
+  shareable `?doc=` links, language saved per document
+- Multi-file **projects**: file tree by path, tabs, language from
+  file extension; import files/folders, export/download
+- Version history with snapshots, a Monaco **diff view**, and restore
+- **Run code** (Java / Python / JavaScript) in a throwaway Docker
+  sandbox — no internet, time-limited — plus an integrated terminal
+  drawer (xterm.js) with the project files copied in
+- Live preview for HTML/CSS/JS projects and a **Deploy** button that
+  publishes to a public `/p/{slug}` page; redeploy updates the same slug
+- **GitHub sync**: import a repo as a project, commit and push back
+  through the Git Data API
+- PDF import (text extraction, OCR fallback for scans), split view
+  with the original pages, and overlay text editing on the original PDF
+- Experimental image editor: brush a region, describe the change,
+  only the brushed pixels are replaced
+- Responsive layout down to phone width
 
 ## Tech stack
 
-- Backend: Java 21, Spring Boot 4.0.0, Spring Data JPA, Flyway, PostgreSQL 17
-- Frontend: React 19, Vite, Monaco Editor
-- Database: PostgreSQL (Docker)
-- Build: Maven, npm
+| Layer | Choice |
+|---|---|
+| Backend | Java 21, Spring Boot 4, Spring WebSocket, Spring Data JPA |
+| Sync | Yjs + y-monaco (CRDT), binary updates relayed and stored per room |
+| Database | PostgreSQL 17, Flyway migrations |
+| Frontend | React 19, Vite, Monaco Editor |
+| AI | Ollama locally (`qwen2.5-coder:3b`), streamed from the backend |
+| Sandbox | Docker containers, `--network none`, CPU/memory capped |
+| Auth | JWT, per-document ownership and share permissions |
 
-## Prerequisites
+## How it fits together
 
-- JDK 21 (`java -version`)
-- Maven
-- Node.js 18+ and npm
-- Docker + Docker Compose (for the database)
+```mermaid
+flowchart LR
+    A[Browser A<br/>React + Monaco + Yjs] <-->|WebSocket /ws| S[Spring Boot backend]
+    B[Browser B<br/>React + Monaco + Yjs] <-->|WebSocket /ws| S
+    S -->|Yjs updates, docs,<br/>versions, comments| DB[(PostgreSQL)]
+    S -->|streamed prompts| AI[Ollama<br/>qwen2.5-coder:3b]
+    S -->|throwaway container,<br/>no network| SB[Docker sandbox<br/>run code + terminal]
+    S -->|import / commit / push| GH[GitHub API]
+```
 
-## Run it
+The backend is the relay and the memory: it fans Yjs updates out to
+everyone in a document's room, stores them so a late joiner (or a
+server restart) replays to the same state, and compacts the update
+log into a snapshot when it grows large.
 
-1. Copy `.env.example` to `.env` and set `DB_PASSWORD`.
-2. `docker compose up -d` — starts PostgreSQL on port 5439.
-3. `cd backend && mvn spring-boot:run` — API on http://localhost:8080. Flyway runs the migration and seeds the welcome document on first start.
-4. `cd frontend && npm install && npm run dev` — app on http://localhost:5173.
+## Run it locally
 
-## API
+Prerequisites: JDK 21+, Maven, Node.js 18+, Docker, and
+[Ollama](https://ollama.com) with the model pulled
+(`ollama pull qwen2.5-coder:3b`) for the AI features.
 
-| Method | Endpoint | What it does |
-|--------|----------|--------------|
-| GET | /api/docs/welcome | First document (the seeded welcome doc) |
-| GET | /api/docs/{id} | One document by id |
-| POST | /api/docs | Create a document (201, version starts at 0) |
-| PUT | /api/docs/{id} | Update content, version +1 |
+1. Copy `.env.example` to `.env` and fill in your values
+   (database password and friends — never commit `.env`).
+2. Start the database: `docker compose up -d`
+   (PostgreSQL on port 5439).
+3. Start the backend: `cd backend && mvn spring-boot:run`
+   (API on http://localhost:8080; Flyway migrates on first start).
+4. Start the frontend: `cd frontend && npm install && npm run dev`
+   (app on http://localhost:5173).
+5. Open the same document in two windows and type — that's the demo.
 
-## Project structure
+Tests: `cd backend && mvn test`
 
-LivDoc/
-├── backend/ # Spring Boot API
-│ ├── src/main/java/com/livedoc/
-│ │ ├── LiveDocApplication.java
-│ │ ├── Document.java # JPA entity
-│ │ ├── DocumentRepository.java
-│ │ └── DocumentController.java
-│ └── src/main/resources/
-│ ├── application.yml
-│ └── db/migration/V1__init.sql
-├── frontend/ # React + Vite + Monaco
-│ └── src/App.jsx
-└── docker-compose.yml # PostgreSQL
+## Status
 
+Built in phases, all working locally: foundation (REST + editor),
+live collaboration, local AI, then accounts, sharing, projects,
+sandbox, GitHub sync, preview/deploy and review. Public deployment
+is in progress; until then it runs best on your own machine, which
+is also where the AI stays fully private.
 
-## Tests
+Run-code and the terminal execute real code in containers, so treat
+a public instance as trusted-users-only unless you add rate limits
+and invite-only signup first.
 
-Backend controller tests (no database needed):
+## Why I built it
 
-`cd backend && mvn test`
+Most collaborative editors are either heavyweight cloud products or
+single-user tools with a share button. LiveDoc is the middle:
+genuinely live, multi-user editing with an AI assistant, running
+entirely on hardware you control.
