@@ -24,7 +24,7 @@ import java.util.zip.ZipInputStream;
 
 @RestController
 @RequestMapping("/api/github")
-@CrossOrigin(origins = "http://localhost:5173")
+@CrossOrigin(origins = "*")
 public class GithubController {
 
     private final JdbcTemplate jdbc;
