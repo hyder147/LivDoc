@@ -5,10 +5,16 @@ editor with a local AI pair programmer: several people type in the same
 document at once, see each other's cursors, run the code in a sandbox,
 and ask an AI that runs on your own machine — no code leaves the box.
 
-<!-- Add screenshots here before sharing widely:
-     1. Two windows editing the same document, coloured cursors visible
-     2. AI code review with a finding jumping to its line
-     3. Run-code output / integrated terminal -->
+## Screenshots
+
+### Editor + AI Pair Programmer
+![LiveDoc editor with AI Pair Programmer panel](docs/screenshots/editor-ai-panel.jpg)
+
+### Run code in the sandbox
+![Running Java code with output panel](docs/screenshots/run-output.jpg)
+
+### Integrated terminal
+![LiveDoc integrated sandbox terminal](docs/screenshots/terminal.jpg)
 
 ## What it does
 
