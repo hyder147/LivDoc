@@ -16,6 +16,33 @@ and ask an AI that runs on your own machine — no code leaves the box.
 ### Integrated terminal
 ![LiveDoc integrated sandbox terminal](docs/screenshots/terminal.jpg)
 
+### AI code review
+![AI code review findings](docs/screenshots/ai-review.jpg)
+
+### Room chat
+![LiveDoc room chat](docs/screenshots/chat.jpg)
+
+### Line comments
+![LiveDoc line comments](docs/screenshots/comments.jpg)
+
+### Version history
+![LiveDoc version history with diff and restore](docs/screenshots/history.jpg)
+
+### Live preview + Deploy
+![LiveDoc live HTML preview](docs/screenshots/live-preview.jpg)
+
+### Share links (view-only / edit)
+![LiveDoc share link options](docs/screenshots/share.jpg)
+
+### Projects and file tree
+![LiveDoc projects sidebar](docs/screenshots/projects.jpg)
+
+### GitHub import and push
+![LiveDoc GitHub import form](docs/screenshots/github-import.jpg)
+
+### AI image editor
+![LiveDoc AI brush image editor](docs/screenshots/image-editor.jpg)
+
 ## What it does
 
 ### Live collaboration
